@@ -1,5 +1,11 @@
 # v0.0.1 验证记录
 
+## PyTorch 论文用例
+
+- 用实际的 MinerU 4.1.7 CLI（flash）解析了 12 页的 `pytorch_neurips19.pdf`。Markdown 包含标题、第 6.3 节和表 1，并保留了两组模型吞吐量的数值。Flash 对表 1 的多层表头有错位。工作台发布了 Markdown 引用的 3 张图片，逐张验证匿名 GET。
+- 用论文查询验收 `/intent` 的前缀处理、依序匹配和检索词改写，确认实际检索使用相同的查询。索引与文档限定检索使用 Milvus Lite 和测试嵌入服务，验收环境展开了 Lite 不支持的筛选模板。生产适配器沿用 Milvus Standalone 的筛选接口。
+- Chromium 验证了论文详情入口、识别步骤、限定论文检索、检索失败和连接示例，检查了 1440px、860px、620px 和 390px 布局。52 项自动化测试通过。
+
 ## 连接示例与意图可视化
 
 - 51 项自动化测试通过，并检查 Ruff、OpenAPI、JavaScript 语法和锁定依赖。构建的 Python wheel 包含示例 PDF 和 PNG。

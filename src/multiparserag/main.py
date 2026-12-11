@@ -19,7 +19,7 @@ from pydantic import Field
 from . import __version__
 from .config import Settings
 from .examples import embed_sample, parse_sample, publish_sample
-from .intent import resolve_intent
+from .intent import analyze_intent
 from .models import (
     Asset,
     ContextRequest,
@@ -28,7 +28,7 @@ from .models import (
     EmbeddingExample,
     IndexRequest,
     IntentRequest,
-    IntentResponse,
+    IntentTrace,
     MilvusExample,
     MinerUExample,
     ServiceError,
@@ -227,10 +227,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         get_document(document_id)
         raise HTTPException(409, "历史 RAGFlow 关联已停用，请通过 /index 提交 Milvus 索引。")
 
-    @app.post("/api/v1/intent", response_model=IntentResponse, dependencies=auth)
+    @app.post("/api/v1/intent", response_model=IntentTrace, dependencies=auth)
     def inspect_intent(body: IntentRequest):
-        intent, retrieval_query = resolve_intent(body)
-        return IntentResponse(query=body.query, intent=intent, retrieval_query=retrieval_query)
+        return analyze_intent(body)
 
     @app.post("/api/v1/context", response_model=ContextResponse, dependencies=auth)
     def context(body: ContextRequest):

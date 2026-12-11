@@ -1,11 +1,14 @@
 "use strict";
 const $ = (selector) => document.querySelector(selector);
+const paperCaseButton = $("#paper-case-button");
+const paperDocumentButton = $("#paper-document-button");
 const state = {
   documents: [],
   selectedId: null,
   file: null,
   status: null,
   context: null,
+  queryDocumentId: null,
   timer: null,
   loading: false,
 };
@@ -63,13 +66,12 @@ async function api(path, options = {}) {
 function view(name) {
   for (const section of document.querySelectorAll(".page-view"))
     section.hidden = section.id !== `view-${name}`;
-  for (const button of document.querySelectorAll("[data-view]"))
-    button.classList.toggle("active", button.dataset.view === name);
-  $("#breadcrumb").textContent = {
-    documents: "文档工作台",
-    retrieval: "检索实验室",
-    settings: "连接与配置",
-  }[name];
+  for (const button of document.querySelectorAll("[data-view]")) {
+    const active = button.dataset.view === name;
+    button.classList.toggle("active", active);
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
 }
 for (const button of document.querySelectorAll("[data-view]"))
   button.addEventListener("click", () => view(button.dataset.view));
@@ -117,14 +119,12 @@ $("#upload-button").addEventListener("click", async () => {
     toast(error.message, true);
   } finally {
     button.disabled = !state.file;
-    button.textContent = "上传并解析 →";
+    button.textContent = "上传并解析";
   }
 });
 function renderDocuments() {
   const docs = state.documents;
   $("#stat-total").textContent = docs.length;
-  $("#nav-count").textContent = docs.length;
-  $("#list-count").textContent = docs.length;
   $("#stat-ready").textContent = docs.filter(
     (d) => d.status === "ready",
   ).length;
@@ -136,22 +136,18 @@ function renderDocuments() {
     (d) => d.index_status === "indexed",
   ).length;
   const list = $("#document-list");
-  if (!docs.length) return;
   list.replaceChildren();
+  if (!docs.length) list.append(node("p", "暂无文档", "empty-state"));
   for (const doc of docs) {
     const row = node(
       "button",
       undefined,
       `document-row${state.selectedId === doc.document_id ? " selected" : ""}`,
     );
-    row.append(node("span", "PDF", "doc-icon"));
     const info = node("div", undefined, "doc-info");
     info.append(
       node("strong", doc.filename),
-      node(
-        "small",
-        `${new Date(doc.created_at).toLocaleString("zh-CN")} · ${doc.assets.length} 张图片`,
-      ),
+      node("small", new Date(doc.created_at).toLocaleDateString("zh-CN")),
     );
     row.append(info, node("span", statuses[doc.status], `badge ${doc.status}`));
     row.addEventListener("click", () => {
@@ -168,10 +164,11 @@ function renderDetail() {
   if (!doc) return;
   $("#detail-title").textContent = doc.filename;
   $("#markdown-preview").textContent =
-    doc.markdown || "文档解析完成后，Markdown 将显示在这里。";
+    doc.markdown || statuses[doc.status];
   $("#manifest-preview").textContent = JSON.stringify(doc, null, 2);
   $("#download-button").disabled = doc.status !== "ready";
   $("#retry-button").hidden = doc.status !== "failed";
+  paperDocumentButton.hidden = doc.status !== "ready" || !isPaperCase(doc);
   $("#index-button").disabled =
     doc.status !== "ready" ||
     !state.status?.milvus_configured ||
@@ -285,38 +282,67 @@ $("#index-refresh-button").addEventListener("click", async () => {
     toast(error.message, true);
   }
 });
-const intentSamples = document.querySelectorAll("[data-intent-query]");
+function isPaperCase(doc) {
+  return doc.filename.toLowerCase() === paperCaseButton.dataset.filename;
+}
 
-function renderIntent(result, mode) {
+function selectQueryDocument(doc) {
+  state.queryDocumentId = doc?.document_id ?? null;
+  $("#query-scope").hidden = !doc;
+  $("#query-document").textContent = doc?.filename ?? "";
+  if (doc?.dataset_id) $("#dataset-select").value = doc.dataset_id;
+}
+
+function openPaperCase(doc) {
+  selectQueryDocument(doc);
+  $("#query-input").value = paperCaseButton.dataset.intentQuery;
+  $("#intent-select").value = "auto";
+  view("retrieval");
+  analyzeQuery(false);
+}
+
+function renderIntent(result) {
   $("#intent-input").textContent = result.query;
-  $("#intent-mode").textContent = mode === "auto" ? "规则自动识别" : "手动指定";
-  $("#intent-mode").hidden = false;
-  $("#intent-result").textContent = intentLabels[result.intent] || result.intent;
-  $("#intent-code").textContent = result.intent;
+  $("#intent-mode").textContent = result.mode === "auto" ? "自动识别" : "手动指定";
+  $("#intent-prefix").textContent = result.removed_prefix ? `去掉「${result.removed_prefix.trim()}」` : "";
+  $("#intent-prefix").hidden = !result.removed_prefix;
+  $("#intent-normalized").textContent =
+    result.normalized_query === result.query ? "沿用原问题" : result.normalized_query || "空文本";
+  const label = intentLabels[result.intent] || result.intent;
+  const intentResult = $("#intent-result");
+  intentResult.textContent =
+    result.mode === "auto" && result.intent === "lookup" ? `${label} · 默认` : label;
+  intentResult.hidden = result.rule_checks.some((check) => check.match !== null);
+  const checks = $("#intent-checks");
+  checks.replaceChildren();
+  checks.hidden = !result.rule_checks.length;
+  for (const check of result.rule_checks) {
+    const row = node("li", undefined, check.match === null ? "" : "matched");
+    row.append(
+      node("span", intentLabels[check.intent]),
+      node("span", check.match === null ? "未命中" : `命中「${check.match}」`),
+    );
+    checks.append(row);
+  }
   $("#intent-retrieval-query").textContent =
-    result.retrieval_query ?? "跳过文档检索";
-  $("#intent-retrieval-action").textContent =
-    result.retrieval_query === null
-      ? "闲聊"
-      : result.retrieval_query === result.query
-        ? "沿用原问题"
-        : "提取主题作为检索词";
-  $("#intent-note").hidden = true;
-  $("#intent-flow").hidden = false;
+    { skip: "跳过文档检索", keep: "沿用原问题", rewrite: result.retrieval_query }[
+      result.retrieval_action
+    ];
+  const action = $("#intent-retrieval-action");
+  action.hidden = !result.removed_instruction;
+  action.textContent = result.removed_instruction ? `去掉「${result.removed_instruction.trim()}」` : "";
+  $("#intent-panel").hidden = false;
 }
 
 function renderContext(result) {
   state.context = result;
-  $("#context-preview").hidden = !result.context_text;
   $("#context-preview").textContent = result.context_text;
   $("#context-json").textContent = JSON.stringify(result, null, 2);
   $("#response-details").hidden = false;
   $("#copy-context").disabled = !result.context_text;
-  $("#query-note").textContent =
-    result.missing_information.join(" ") ||
-    (result.intent === "small_talk"
-      ? "本次请求已跳过文档检索。"
-      : `找到 ${result.evidence.length} 条证据。`);
+  $("#query-note").textContent = result.missing_information.join(" ");
+  $("#query-note").hidden = !result.missing_information.length;
+  $("#query-results").hidden = result.retrieval_query === null;
   for (const item of result.evidence) {
     const card = node("article", undefined, "evidence-card");
     card.append(
@@ -335,12 +361,14 @@ async function analyzeQuery(retrieve) {
   if (!query) return toast("请输入检索问题。", true);
   const intent = $("#intent-select").value;
   const dataset = $("#dataset-select").value;
+  const documentId = state.queryDocumentId;
   const topK = Number($("#top-k").value);
   const intentButton = $("#intent-button");
   const queryButton = $("#query-button");
   const intentNote = $("#intent-note");
   const queryNote = $("#query-note");
-  for (const control of [intentButton, queryButton, ...intentSamples])
+  const controls = [intentButton, queryButton, paperCaseButton, paperDocumentButton];
+  for (const control of controls)
     control.disabled = true;
   (retrieve ? queryButton : intentButton).textContent =
     retrieve ? "正在检索…" : "正在识别…";
@@ -349,81 +377,87 @@ async function analyzeQuery(retrieve) {
   $("#context-preview").hidden = true;
   $("#response-details").hidden = true;
   $("#evidence-list").replaceChildren();
-  $("#intent-flow").hidden = true;
-  $("#intent-mode").hidden = true;
-  intentNote.hidden = false;
-  intentNote.className = "notice";
-  intentNote.textContent = "正在识别用户意图…";
+  $("#intent-panel").hidden = true;
+  $("#query-results").hidden = true;
+  intentNote.hidden = true;
+  queryNote.hidden = true;
   queryNote.className = "notice";
-  queryNote.textContent = retrieve ? "正在处理查询…" : "运行检索后显示证据。";
   let errorNote = intentNote;
   try {
     const preview = await api("/intent", {
       method: "POST",
       body: JSON.stringify({ query, intent }),
     });
-    renderIntent(preview, intent);
+    renderIntent(preview);
     if (!retrieve) return;
     errorNote = queryNote;
+    const document = state.documents.find((doc) => doc.document_id === documentId);
+    if (preview.retrieval_query !== null && documentId && document?.index_status !== "indexed")
+      throw new Error("请先为这份论文提交索引。");
     const result = await api("/context", {
       method: "POST",
       body: JSON.stringify({
         query,
         intent,
         dataset_ids: dataset ? [dataset] : [],
+        document_ids: documentId ? [documentId] : [],
         top_k: topK,
       }),
     });
-    renderIntent(result, intent);
     renderContext(result);
   } catch (error) {
     errorNote.className = "notice error";
     errorNote.textContent = error.message;
-    if (errorNote === intentNote) queryNote.textContent = "等待意图识别。";
+    errorNote.hidden = false;
+    if (errorNote === queryNote) $("#query-results").hidden = false;
   } finally {
-    for (const control of [intentButton, queryButton, ...intentSamples])
+    for (const control of controls)
       control.disabled = false;
     intentButton.textContent = "识别意图";
-    queryButton.textContent = "检索上下文 →";
+    queryButton.textContent = "检索";
   }
 }
 
 $("#intent-button").addEventListener("click", () => analyzeQuery(false));
 $("#query-button").addEventListener("click", () => analyzeQuery(true));
-for (const sample of intentSamples) {
-  sample.addEventListener("click", () => {
-    $("#query-input").value = sample.dataset.intentQuery;
-    $("#intent-select").value = "auto";
-    analyzeQuery(false);
-  });
-}
+$("#clear-query-scope").addEventListener("click", () => selectQueryDocument(null));
+paperCaseButton.addEventListener("click", () =>
+  openPaperCase(state.documents.find((doc) => doc.status === "ready" && isPaperCase(doc))),
+);
+paperDocumentButton.addEventListener("click", () =>
+  openPaperCase(state.documents.find((doc) => doc.document_id === state.selectedId)),
+);
 
 $("#copy-context").addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText(state.context.context_text);
     toast("上下文已复制。");
   } catch {
-    toast("浏览器未开放剪贴板权限，请选择上下文复制。", true);
+    const preview = $("#context-preview");
+    preview.hidden = false;
+    preview.focus();
+    toast("请从上下文原文手动复制。", true);
   }
 });
 
 function showMineruExample(output, result) {
   output.append(
-    node("p", `Markdown 输出 · ${result.mode.toUpperCase()} · ${result.tier}`, "example-caption"),
+    node("p", `Markdown · ${result.tier}`, "example-caption"),
     node("pre", result.markdown, "code-panel"),
   );
 }
 
 async function showMinioExample(output, result) {
-  const link = node("a", "打开 MinIO 图片 ↗", "text-link");
+  const link = node("a", result.url, "example-url");
   link.href = result.url;
+  link.setAttribute("aria-label", "打开 MinIO 图片");
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   const image = node("img", undefined, "example-image");
   image.alt = "MinIO 示例图表";
   const url = new URL(result.url);
   url.searchParams.set("example_test", Date.now());
-  output.append(link, node("p", result.url, "example-url"), image);
+  output.append(link, image);
   let timeout;
   try {
     image.src = url.href;
@@ -475,27 +509,23 @@ const serviceExamples = [
   {
     id: "mineru",
     name: "MinerU",
-    summary: "解析内置 PDF，显示返回的 Markdown。",
-    input: ["查看输入 PDF ↗", "/static/examples/sample-report.pdf"],
+    input: ["示例 PDF ↗", "/static/examples/sample-report.pdf"],
     render: showMineruExample,
   },
   {
     id: "minio",
     name: "MinIO",
-    summary: "上传示例 PNG，从公开链接加载图片。",
-    input: ["查看输入 PNG ↗", "/static/examples/sample-chart.png"],
+    input: ["示例 PNG ↗", "/static/examples/sample-chart.png"],
     render: showMinioExample,
   },
   {
     id: "milvus",
     name: "Milvus",
-    summary: "写入三条示例向量，检查召回顺序与余弦相似度。",
     render: showMilvusExample,
   },
   {
     id: "embeddings",
     name: "向量模型",
-    summary: "将示例句子转成向量，检查返回的维度。",
     render: showEmbeddingExample,
   },
 ];
@@ -533,7 +563,6 @@ function buildServiceCards() {
     errorNote.setAttribute("role", "alert");
     card.append(
       heading,
-      node("p", service.summary, "service-summary"),
       config,
       actions,
       errorNote,
@@ -576,28 +605,27 @@ async function loadStatus() {
   try {
     state.status = await api("/status");
     const status = state.status;
-    $("#upload-limit").textContent = `单个文件最大 ${status.max_upload_mb} MB`;
-    $("#storage-label").textContent =
-      status.storage_backend === "minio"
-        ? "MinIO 公开图片链接"
-        : "本地 HTTP 图片链接";
+    $("#upload-limit").textContent = `${status.max_upload_mb} MB 上限`;
     const select = $("#dataset-select");
-    select.replaceChildren(new Option("使用配置的知识库", ""));
+    const lastDataset = select.value;
+    select.replaceChildren(new Option("全部", ""));
     for (const id of status.dataset_ids) select.add(new Option(id, id));
+    select.value = status.dataset_ids.includes(lastDataset) ? lastDataset : "";
     $("#service-mineru-config").textContent =
       status.mineru_configured
-        ? `${status.mineru_mode.toUpperCase()} · 目标版本 ${status.mineru_target_version}`
+        ? `${status.mineru_mode.toUpperCase()} · ${status.mineru_target_version}`
         : "请配置 MPR_MINERU_COMMAND";
     $("#service-minio-config").textContent =
-      status.storage_backend === "minio" ? "文档图片使用 MinIO" : "文档图片使用本地存储";
+      status.storage_backend === "minio" ? "" : "文档图片存于本地";
     $("#service-milvus-config").textContent =
       status.milvus_configured
-        ? `文档知识库 ${status.dataset_ids.join("、")}`
+        ? status.dataset_ids.join("、")
         : "文档检索待配置知识库";
     $("#service-embeddings-config").textContent =
-      status.embedding_configured ? "已填写模型配置" : "请配置 MPR_EMBEDDING_MODEL";
+      status.embedding_configured ? "" : "请配置 MPR_EMBEDDING_MODEL";
   } catch (error) {
     toast(error.message, true);
+    $("#auth-settings").open = true;
     view("settings");
   }
 }

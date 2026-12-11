@@ -440,7 +440,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/IntentResponse"
+                  "$ref": "#/components/schemas/IntentTrace"
                 }
               }
             }
@@ -1067,7 +1067,41 @@
         ],
         "title": "IntentRequest"
       },
-      "IntentResponse": {
+      "IntentRuleCheck": {
+        "properties": {
+          "intent": {
+            "type": "string",
+            "enum": [
+              "lookup",
+              "summarize",
+              "compare",
+              "how_to",
+              "small_talk"
+            ],
+            "title": "Intent"
+          },
+          "match": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match",
+            "description": "规则命中的文本。未命中时为 null。"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "intent",
+          "match"
+        ],
+        "title": "IntentRuleCheck"
+      },
+      "IntentTrace": {
         "properties": {
           "query": {
             "type": "string",
@@ -1096,6 +1130,56 @@
             ],
             "title": "Retrieval Query",
             "description": "向量检索使用的查询。跳过检索时为 null。"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "manual"
+            ],
+            "title": "Mode"
+          },
+          "normalized_query": {
+            "type": "string",
+            "title": "Normalized Query"
+          },
+          "removed_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed Prefix"
+          },
+          "rule_checks": {
+            "items": {
+              "$ref": "#/components/schemas/IntentRuleCheck"
+            },
+            "type": "array",
+            "title": "Rule Checks"
+          },
+          "retrieval_action": {
+            "type": "string",
+            "enum": [
+              "keep",
+              "rewrite",
+              "skip"
+            ],
+            "title": "Retrieval Action"
+          },
+          "removed_instruction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed Instruction"
           }
         },
         "additionalProperties": false,
@@ -1103,9 +1187,15 @@
         "required": [
           "query",
           "intent",
-          "retrieval_query"
+          "retrieval_query",
+          "mode",
+          "normalized_query",
+          "removed_prefix",
+          "rule_checks",
+          "retrieval_action",
+          "removed_instruction"
         ],
-        "title": "IntentResponse"
+        "title": "IntentTrace"
       },
       "LinkIndexRequest": {
         "properties": {

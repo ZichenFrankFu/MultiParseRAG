@@ -111,11 +111,46 @@ def test_intent_preview_works_without_retrieval_services(settings, monkeypatch):
         greeting = client.post("/api/v1/intent", json={"query": "你好！"})
         override = client.post("/api/v1/intent", json={"query": "你好！", "intent": "lookup"})
         invalid = client.post("/api/v1/intent", json={"query": " "})
-    assert summary.json() == {
-        "query": "请总结一下：试点报告",
-        "intent": "summarize",
-        "retrieval_query": "试点报告",
-    }
+    assert summary.json()["intent"] == "summarize"
+    assert summary.json()["retrieval_query"] == "试点报告"
+    assert summary.json()["retrieval_action"] == "rewrite"
     assert greeting.json()["retrieval_query"] is None
+    assert greeting.json()["retrieval_action"] == "skip"
     assert override.json()["retrieval_query"] == "你好！"
+    assert override.json()["retrieval_action"] == "keep"
+    assert override.json()["mode"] == "manual"
+    assert override.json()["rule_checks"] == []
     assert invalid.status_code == 422
+
+
+def test_pytorch_paper_example_traces_the_query_used_for_retrieval(settings, monkeypatch):
+    subject = "PyTorch 与 TensorFlow 在论文表 1 中的 ResNet-50 和 MobileNet 训练吞吐量。"
+    query = f"请帮我对比一下：{subject}"
+    app = create_app(settings)
+
+    def retrieve(request):
+        assert request.query == subject
+        return request.dataset_ids, []
+
+    monkeypatch.setattr(app.state.pipeline, "retrieve", retrieve)
+    with TestClient(app) as client:
+        preview = client.post("/api/v1/intent", json={"query": query}).json()
+        context = client.post("/api/v1/context", json={"query": query}).json()
+
+    assert preview == {
+        "query": query,
+        "intent": "compare",
+        "retrieval_query": subject,
+        "mode": "auto",
+        "normalized_query": f"对比一下：{subject}",
+        "removed_prefix": "请帮我",
+        "rule_checks": [
+            {"intent": "small_talk", "match": None},
+            {"intent": "summarize", "match": None},
+            {"intent": "compare", "match": "对比一下"},
+        ],
+        "retrieval_action": "rewrite",
+        "removed_instruction": "对比一下：",
+    }
+    assert context["intent"] == preview["intent"]
+    assert context["retrieval_query"] == preview["retrieval_query"]

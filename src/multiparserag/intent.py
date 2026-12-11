@@ -1,6 +1,6 @@
 import re
 
-from .models import IntentRequest, UserIntent
+from .models import IntentRequest, IntentRuleCheck, IntentTrace, UserIntent
 
 _SMALL_TALK = {
     "hello",
@@ -53,30 +53,60 @@ _PROCEDURE_CUE = re.compile(
 )
 
 
-def resolve_intent(request: IntentRequest) -> tuple[UserIntent, str | None]:
+def analyze_intent(request: IntentRequest) -> IntentTrace:
     query = request.query
-    directive = _POLITE_PREFIX.sub("", query)
+    polite_prefix = _POLITE_PREFIX.match(query)
+    directive = query[polite_prefix.end() :] if polite_prefix else query
     summarize = _SUMMARY_PREFIX.match(directive)
     compare = _COMPARE_PREFIX.match(directive)
     intent = request.intent
+    checks: list[IntentRuleCheck] = []
+
+    def check(candidate: UserIntent, match: re.Match[str] | str | None) -> bool:
+        matched_text = match.group() if isinstance(match, re.Match) else match
+        checks.append(IntentRuleCheck(intent=candidate, match=matched_text))
+        return matched_text is not None
+
     if intent == "auto":
         greeting = " ".join(query.casefold().split()).strip(_PUNCTUATION)
-        if greeting in _SMALL_TALK:
+        if check("small_talk", greeting if greeting in _SMALL_TALK else None):
             intent = "small_talk"
-        elif summarize:
+        elif check("summarize", summarize):
             intent = "summarize"
-        elif compare or _COMPARE_CUE.search(directive):
+        elif check("compare", compare or _COMPARE_CUE.search(directive)):
             intent = "compare"
-        elif _PROCEDURE_CUE.search(directive):
+        elif check("how_to", _PROCEDURE_CUE.search(directive)):
             intent = "how_to"
         else:
             intent = "lookup"
 
-    if intent == "small_talk":
-        return intent, None
+    retrieval_query = query
+    action = "keep"
+    removed_instruction = None
     prefix = {"summarize": summarize, "compare": compare}.get(intent)
-    if prefix:
+    if intent == "small_talk":
+        retrieval_query = None
+        action = "skip"
+    elif prefix:
         subject = directive[prefix.end() :].lstrip(" \t\r\n:：,，、")
         if subject.strip(_PUNCTUATION):
-            return intent, subject
-    return intent, query
+            retrieval_query = subject
+            action = "rewrite"
+            removed_instruction = directive[: len(directive) - len(subject)]
+
+    return IntentTrace(
+        query=query,
+        intent=intent,
+        retrieval_query=retrieval_query,
+        mode="auto" if request.intent == "auto" else "manual",
+        normalized_query=directive,
+        removed_prefix=polite_prefix.group() if polite_prefix else None,
+        rule_checks=checks,
+        retrieval_action=action,
+        removed_instruction=removed_instruction,
+    )
+
+
+def resolve_intent(request: IntentRequest) -> tuple[UserIntent, str | None]:
+    result = analyze_intent(request)
+    return result.intent, result.retrieval_query

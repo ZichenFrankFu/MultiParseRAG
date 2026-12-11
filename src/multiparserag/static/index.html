@@ -3,348 +3,188 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>MultiParseRAG · 文档工作台</title>
+    <title>MultiParseRAG</title>
     <link rel="stylesheet" href="/static/style.css" />
     <script src="/static/app.js" defer></script>
   </head>
   <body>
     <aside class="sidebar">
-      <a class="brand" href="/" aria-label="MultiParseRAG 首页"
-        ><span class="brand-icon">M<span>＋</span></span
-        ><span>MultiParse<span class="brand-light">RAG</span></span></a
-      >
-      <div class="workspace-label">个人工作空间 <span>LOCAL</span></div>
+      <a class="brand" href="/" aria-label="MultiParseRAG 首页">
+        <span class="brand-icon" aria-hidden="true">M<span>＋</span></span>
+        <span>MultiParse<span class="brand-light">RAG</span></span>
+      </a>
       <nav aria-label="主导航">
-        <button class="nav-item active" data-view="documents">
-          <span>▤</span>文档工作台<span class="nav-count" id="nav-count"
-            >0</span
-          >
+        <button class="nav-item active" data-view="documents" aria-current="page">
+          <span aria-hidden="true">▤</span>文档工作台
         </button>
         <button class="nav-item" data-view="retrieval">
-          <span>⌕</span>检索实验室
+          <span aria-hidden="true">⌕</span>检索实验室
         </button>
         <button class="nav-item" data-view="settings">
-          <span>⚙</span>连接与配置
+          <span aria-hidden="true">⚙</span>连接与配置
         </button>
       </nav>
-      <div class="sidebar-bottom">
-        <div class="small-label">DOCUMENT TO EVIDENCE</div>
-        <p>让每一份资料<br />都有据可循。</p>
-        <a href="/docs" target="_blank" rel="noopener"
-          >API 文档 <span>↗</span></a
-        >
-        <div class="version-row">
-          <span class="dot"></span>基础框架 <span>v0.0.1</span>
-        </div>
-      </div>
+      <a class="sidebar-link" href="/docs" target="_blank" rel="noopener">API 文档 ↗</a>
     </aside>
-    <main>
-      <header class="topbar">
-        <div>
-          工作空间 <span>/</span> <strong id="breadcrumb">文档工作台</strong>
-        </div>
-        <div class="topbar-right">
-          <span class="status-dot"></span>本地开发 <span class="avatar">M</span>
-        </div>
-      </header>
-      <div class="page">
-        <section class="page-view" id="view-documents">
-          <div class="page-heading">
-            <div>
-              <div class="eyebrow">KNOWLEDGE WORKSPACE</div>
-              <h1>文档工作台<span class="version-tag">v0.0.1</span></h1>
-              <p>从 PDF 到 Markdown，再到带有来源的检索上下文。</p>
-            </div>
-            <a
-              class="text-link"
-              href="https://github.com/ZichenFrankFu/MultiParseRAG"
-              target="_blank"
-              rel="noopener"
-              >查看项目 ↗</a
-            >
-          </div>
-          <div class="stats">
-            <article>
-              <span class="stat-label">文档总数 <span>▤</span></span
-              ><strong id="stat-total">0</strong
-              ><small>已接收的 PDF 文档</small>
-            </article>
-            <article>
-              <span class="stat-label">解析完成 <span>✓</span></span
-              ><strong id="stat-ready">0</strong
-              ><small>Markdown 与图片已生成</small>
-            </article>
-            <article>
-              <span class="stat-label">图片资源 <span>▧</span></span
-              ><strong id="stat-assets">0</strong
-              ><small id="storage-label">独立链接访问</small>
-            </article>
-            <article>
-              <span class="stat-label">已建索引 <span>⌕</span></span
-              ><strong id="stat-indexed">0</strong
-              ><small>已写入 Milvus</small>
-            </article>
-          </div>
-          <div class="workflow">
-            <span class="step-number">01</span><strong>上传文档</strong
-            ><span class="workflow-line"></span
-            ><span class="step-number">02</span><strong>MinerU 解析</strong
-            ><span class="workflow-line"></span
-            ><span class="step-number">03</span><strong>发布图片</strong
-            ><span class="workflow-line"></span
-            ><span class="step-number">04</span><strong>检索与引用</strong>
-          </div>
-          <div class="workspace-grid">
-            <section class="card upload-card">
-              <div class="card-title">
-                <h2>添加文档</h2>
-                <span class="chip">PDF</span>
-              </div>
-              <label class="dropzone" id="dropzone" for="file-input"
-                ><span class="upload-symbol">↥</span
-                ><strong>将 PDF 拖到这里</strong
-                ><span>或 <em>点击选择文件</em></span
-                ><small id="upload-limit">单个文件最大 25 MB</small
-                ><input
-                  id="file-input"
-                  type="file"
-                  accept=".pdf,application/pdf"
-              /></label>
-              <div id="selected-file" class="selected-file" hidden></div>
-              <details class="metadata">
-                <summary>文档元数据 <span>选填</span></summary>
-                <label for="metadata-input">JSON 对象</label
-                ><textarea
-                  id="metadata-input"
-                  rows="3"
-                  spellcheck="false"
-                  placeholder='{"project": "my-project", "source": "manual"}'
-                >
-{}</textarea
-                >
-              </details>
-              <button class="button primary full" id="upload-button" disabled>
-                上传并解析 <span>→</span>
-              </button>
-              <p class="privacy-note">
-                提取的图片将通过公开链接访问。原始 PDF
-                与解析记录保存在本地数据目录。
-              </p>
-            </section>
-            <section class="card documents-card">
-              <div class="card-title">
-                <div>
-                  <h2>
-                    文档列表 <span class="muted-count" id="list-count">0</span>
-                  </h2>
-                  <p>查看解析进度、内容与索引状态</p>
-                </div>
-                <button
-                  class="icon-button"
-                  id="refresh-button"
-                  aria-label="刷新文档列表"
-                >
-                  ↻
-                </button>
-              </div>
-              <div id="document-list">
-                <div class="empty-state">
-                  <span class="empty-icon">▤</span>
-                  <h3>添加第一份文档</h3>
-                  <p>
-                    解析完成后，在这里预览 Markdown、<br />打开图片链接，并提交检索索引。
-                  </p>
-                  <span class="empty-hint">← 从左侧上传 PDF 开始</span>
-                </div>
-              </div>
-            </section>
-          </div>
-          <section class="card detail-card" id="document-detail" hidden>
-            <div class="card-title">
-              <div>
-                <div class="eyebrow">DOCUMENT DETAIL</div>
-                <h2 id="detail-title"></h2>
-              </div>
-              <div class="detail-actions">
-                <button class="button secondary" id="retry-button" hidden>
-                  重试解析</button
-                ><button class="button secondary" id="download-button">
-                  下载 Markdown ↓</button
-                ><button class="button primary" id="index-button">
-                  提交索引</button
-                ><button
-                  class="button secondary"
-                  id="index-refresh-button"
-                  hidden
-                >
-                  检查索引
-                </button>
-              </div>
-            </div>
-            <div id="detail-message" class="notice" hidden></div>
-            <div class="detail-grid">
-              <div>
-                <h3 class="field-title">Markdown 原文</h3>
-                <pre id="markdown-preview" class="code-panel"></pre>
-              </div>
-              <div>
-                <h3 class="field-title">
-                  图片资源 <span id="asset-count"></span>
-                </h3>
-                <div id="asset-gallery" class="asset-gallery"></div>
-                <details class="metadata">
-                  <summary>结构化输出 JSON</summary>
-                  <pre id="manifest-preview" class="code-panel"></pre>
-                </details>
-              </div>
-            </div>
+    <main class="page">
+      <section class="page-view" id="view-documents">
+        <div class="page-heading"><h1>文档工作台</h1></div>
+        <dl class="stats">
+          <div><dt>文档</dt><dd id="stat-total">0</dd></div>
+          <div><dt>已解析</dt><dd id="stat-ready">0</dd></div>
+          <div><dt>图片</dt><dd id="stat-assets">0</dd></div>
+          <div><dt>已索引</dt><dd id="stat-indexed">0</dd></div>
+        </dl>
+        <div class="workspace-grid">
+          <section class="card upload-card">
+            <div class="card-title"><h2>上传 PDF</h2></div>
+            <label class="dropzone" id="dropzone" for="file-input">
+              <strong>选择或拖入 PDF</strong>
+              <small id="upload-limit">25 MB 上限</small>
+              <input id="file-input" type="file" accept=".pdf,application/pdf" />
+            </label>
+            <div id="selected-file" class="selected-file" hidden></div>
+            <details class="metadata">
+              <summary>元数据（选填）</summary>
+              <label for="metadata-input">JSON 对象</label>
+              <textarea id="metadata-input" rows="3" spellcheck="false">{}</textarea>
+            </details>
+            <button class="button primary full" id="upload-button" disabled>上传并解析</button>
+            <p class="privacy-note">提取的图片可通过链接公开访问。</p>
           </section>
-          <div class="bottom-note">
-            <span>●</span> 统一输入、独立存储、可追溯输出
-            <span class="note-end">POWERED BY MINERU · MINIO · MILVUS</span>
+          <section class="card documents-card">
+            <div class="card-title">
+              <h2>文档列表</h2>
+              <button class="icon-button" id="refresh-button" aria-label="刷新文档列表">↻</button>
+            </div>
+            <div id="document-list"><p class="empty-state">暂无文档</p></div>
+          </section>
+        </div>
+        <section class="card detail-card" id="document-detail" hidden>
+          <div class="card-title">
+            <h2 id="detail-title"></h2>
+            <div class="detail-actions">
+              <button class="button secondary" id="paper-document-button" hidden>测试论文查询</button>
+              <button class="button secondary" id="retry-button" hidden>重试解析</button>
+              <button class="button secondary" id="download-button">下载 Markdown</button>
+              <button class="button primary" id="index-button">提交索引</button>
+              <button class="button secondary" id="index-refresh-button" hidden>检查索引</button>
+            </div>
+          </div>
+          <div id="detail-message" class="notice" hidden></div>
+          <div class="detail-grid">
+            <div>
+              <h3 class="field-title">Markdown</h3>
+              <pre id="markdown-preview" class="code-panel"></pre>
+            </div>
+            <div>
+              <h3 class="field-title">图片 <span id="asset-count"></span></h3>
+              <div id="asset-gallery" class="asset-gallery"></div>
+              <details class="metadata">
+                <summary>解析记录 JSON</summary>
+                <pre id="manifest-preview" class="code-panel"></pre>
+              </details>
+            </div>
           </div>
         </section>
-        <section class="page-view" id="view-retrieval" hidden>
-          <div class="page-heading">
-            <div>
-              <div class="eyebrow">RETRIEVAL LAB</div>
-              <h1>检索实验室</h1>
-              <p>从知识库获取证据，生成可以填入 Prompt 的上下文。</p>
-            </div>
+      </section>
+
+      <section class="page-view" id="view-retrieval" hidden>
+        <div class="page-heading">
+          <h1>检索实验室</h1>
+          <button class="button secondary" id="paper-case-button"
+            data-filename="pytorch_neurips19.pdf"
+            data-intent-query="请帮我对比一下：PyTorch 与 TensorFlow 在论文表 1 中的 ResNet-50 和 MobileNet 训练吞吐量。"
+          >PyTorch 论文用例</button>
+        </div>
+        <div class="card query-card">
+          <label class="field-title" for="query-input">问题</label>
+          <textarea id="query-input" rows="3" maxlength="4000"></textarea>
+          <div class="query-scope" id="query-scope" hidden>
+            <span id="query-document"></span>
+            <button type="button" id="clear-query-scope" aria-label="移除文档筛选">×</button>
           </div>
-          <div class="card query-card">
-            <label class="field-title" for="query-input"
-              >你希望从资料中了解什么？</label
-            ><textarea
-              id="query-input"
-              rows="4"
-              maxlength="4000"
-              placeholder="输入问题，检索完成后会显示原文片段与引用来源。"
-            ></textarea>
-            <div class="intent-samples" aria-label="用户意图示例">
-              <span>试用示例</span>
-              <button type="button" data-intent-query="试点从哪天开始？">查找事实</button>
-              <button type="button" data-intent-query="请总结一下：试点报告的主要内容">总结资料</button>
-              <button type="button" data-intent-query="请对比：项目时间表和图片存储说明">对比资料</button>
-              <button type="button" data-intent-query="如何打开提取后的图片？">查询步骤</button>
-              <button type="button" data-intent-query="你好！">闲聊</button>
-            </div>
-            <div class="query-options">
-              <label
-                >知识库<select id="dataset-select">
-                  <option value="">使用配置的知识库</option>
-                </select></label
-              ><label
-                >用户意图<select id="intent-select">
-                  <option value="auto">自动识别</option>
-                  <option value="lookup">查找事实</option>
-                  <option value="summarize">总结资料</option>
-                  <option value="compare">对比资料</option>
-                  <option value="how_to">查询步骤</option>
-                  <option value="small_talk">闲聊</option>
-                </select></label
-              ><label
-                >返回片段<select id="top-k">
-                  <option>3</option>
-                  <option selected>5</option>
-                  <option>10</option>
-                </select></label>
-            </div>
+          <div class="query-options">
+            <label>知识库
+              <select id="dataset-select"><option value="">全部</option></select>
+            </label>
+            <label>意图
+              <select id="intent-select">
+                <option value="auto">自动识别</option>
+                <option value="lookup">查找事实</option>
+                <option value="summarize">总结资料</option>
+                <option value="compare">对比资料</option>
+                <option value="how_to">查询步骤</option>
+                <option value="small_talk">闲聊</option>
+              </select>
+            </label>
+            <label>片段数
+              <select id="top-k"><option>3</option><option selected>5</option><option>10</option></select>
+            </label>
             <div class="query-actions">
               <button class="button secondary" id="intent-button">识别意图</button>
-              <button class="button primary" id="query-button">检索上下文 →</button>
+              <button class="button primary" id="query-button">检索</button>
             </div>
           </div>
-          <section class="card intent-card" aria-labelledby="intent-heading">
-            <div class="card-title">
-              <h2 id="intent-heading">用户意图</h2>
-              <span id="intent-mode" class="badge" hidden></span>
-            </div>
-            <p id="intent-note" class="notice" role="status">
-              选择示例或输入问题，查看识别结果和实际检索词。
-            </p>
-            <ol id="intent-flow" class="intent-flow" aria-live="polite" hidden>
-              <li>
-                <span>输入问题</span>
-                <strong id="intent-input"></strong>
-              </li>
-              <li>
-                <span>识别结果</span>
-                <strong id="intent-result"></strong>
-                <code id="intent-code"></code>
-              </li>
-              <li>
-                <span>检索词</span>
-                <strong id="intent-retrieval-query"></strong>
-                <small id="intent-retrieval-action"></small>
-              </li>
-            </ol>
-          </section>
-          <div class="card results-card">
-            <div class="card-title">
-              <h2>检索结果</h2>
-              <button class="button secondary" id="copy-context" disabled>
-                复制上下文
-              </button>
-            </div>
-            <p id="query-note" class="notice" aria-live="polite">
-              检索资料前，请配置 Milvus 和向量模型并完成文档索引。
-            </p>
-            <pre id="context-preview" class="code-panel" hidden></pre>
-            <div id="evidence-list"></div>
-            <details id="response-details" hidden>
-              <summary>完整响应 JSON</summary>
-              <pre id="context-json" class="code-panel"></pre>
-            </details>
+          <p id="intent-note" class="notice error" role="alert" hidden></p>
+        </div>
+        <section class="card intent-card" id="intent-panel" aria-labelledby="intent-heading" hidden>
+          <div class="card-title">
+            <h2 id="intent-heading">识别步骤</h2>
+            <span id="intent-mode" class="badge"></span>
           </div>
+          <ol id="intent-flow" class="intent-flow" aria-live="polite">
+            <li>
+              <h3>原问题</h3>
+              <p id="intent-input"></p>
+            </li>
+            <li>
+              <h3>预处理</h3>
+              <small id="intent-prefix" hidden></small>
+              <p id="intent-normalized"></p>
+            </li>
+            <li>
+              <h3>规则判定</h3>
+              <strong id="intent-result"></strong>
+              <ul id="intent-checks" class="intent-checks" hidden></ul>
+            </li>
+            <li>
+              <h3>检索词</h3>
+              <small id="intent-retrieval-action" hidden></small>
+              <p id="intent-retrieval-query"></p>
+            </li>
+          </ol>
         </section>
-        <section class="page-view" id="view-settings" hidden>
-          <div class="page-heading">
-            <div>
-              <div class="eyebrow">CONNECTIONS</div>
-              <h1>连接与配置</h1>
-              <p>用当前配置运行内置示例，查看服务返回的结果。</p>
-            </div>
+        <section class="card results-card" id="query-results" hidden>
+          <div class="card-title">
+            <h2>检索结果</h2>
+            <button class="button secondary" id="copy-context" disabled>复制上下文</button>
           </div>
-          <section class="service-section" aria-labelledby="service-heading">
-            <div class="card-title">
-              <h2 id="service-heading">连接测试</h2>
-              <button class="button primary" id="run-all-examples">运行全部示例</button>
-            </div>
-            <div id="service-list" class="service-grid"></div>
-          </section>
-          <section class="card settings-card">
-            <h2>工作台访问密钥</h2>
-            <label class="field-title" for="api-key">已启用鉴权时填写 MPR_API_KEY</label>
-            <div class="token-row">
-              <input
-                id="api-key"
-                type="password"
-                autocomplete="off"
-                placeholder="工作台访问密钥"
-              /><button class="button primary" id="save-key">保存密钥</button>
-            </div>
-            <p class="privacy-note">
-              密钥保存在当前标签页的会话中。外部服务的连接参数从服务端 .env 读取，修改后重启应用生效。
-            </p>
-            <div class="config-help">
-              <h3>启动顺序</h3>
-              <ol>
-                <li>启动 MinIO 并初始化专用图片桶。</li>
-                <li>配置 MinerU CLI，或启动 HTTP 解析服务与 file-parse-server。</li>
-                <li>启动工作台，运行服务示例。</li>
-                <li>配置 Milvus、向量模型与知识库后提交索引。</li>
-              </ol>
-              <a class="text-link" href="/docs" target="_blank" rel="noopener"
-                >查看输入输出接口 ↗</a
-              >
-            </div>
-          </section>
+          <p id="query-note" class="notice" aria-live="polite" hidden></p>
+          <div id="evidence-list"></div>
+          <pre id="context-preview" class="code-panel" aria-label="上下文原文" tabindex="0" hidden></pre>
+          <details id="response-details" hidden>
+            <summary>响应 JSON</summary>
+            <pre id="context-json" class="code-panel"></pre>
+          </details>
         </section>
-      </div>
-      <footer>
-        <span>MultiParseRAG</span><span>通用文档解析与检索基础框架</span>
-      </footer>
+      </section>
+
+      <section class="page-view" id="view-settings" hidden>
+        <div class="page-heading">
+          <h1 id="connections-heading">连接与配置</h1>
+          <button class="button primary" id="run-all-examples">运行全部示例</button>
+        </div>
+        <div id="service-list" class="service-grid" aria-labelledby="connections-heading"></div>
+        <details class="card settings-card" id="auth-settings">
+          <summary>访问密钥</summary>
+          <div class="token-row">
+            <input id="api-key" type="password" autocomplete="off"
+              aria-label="工作台访问密钥" placeholder="MPR_API_KEY" />
+            <button class="button secondary" id="save-key">保存</button>
+          </div>
+        </details>
+      </section>
     </main>
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   </body>

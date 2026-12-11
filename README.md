@@ -150,7 +150,7 @@ uv run multiparserag
 
 Milvus 示例使用固定输入向量，单独验证数据库的写入和检索。每次运行后会清理临时集合，连接凭证需具备创建和删除集合的权限。MinerU 使用临时目录解析示例，MinIO 重复运行会写入同一个示例图片对象。文档使用本地存储时，MinIO 示例仍会测试 .env 中的 MinIO 配置。
 
-在「检索实验室」中，点击示例问题或「识别意图」可以直接查看问题、意图类型和实际检索词。识别使用与上下文 API 相同的规则，无需启动外部服务。选择手动意图后，也可以检查对应的检索行为。
+在「检索实验室」中，点击「识别意图」可以查看预处理、规则匹配和实际检索词。识别使用与上下文 API 相同的规则，无需启动外部服务。
 
 ### 5. 接入 Milvus 和向量模型
 
@@ -181,6 +181,28 @@ MPR_EMBEDDING_DIMENSION=1024
 用逗号分隔 `MPR_MILVUS_DATASET_IDS` 中的 ID。ID 只允许字母、数字、连字符和下划线。应用首次写入时会创建集合，按知识库 ID 隔离检索范围。Milvus 和模型服务启用鉴权时分别填写 token 和 API Key。模型维度必须与集合定义一致。切换实际模型时，即使模型名和维度相同，也需要新集合。切换后可在工作台点击「检查索引」更新状态，再重新提交索引。
 
 重启应用后，在工作台选择已解析文档，点击「提交索引」。索引写入后即可进入「检索实验室」。若升级前曾在 RAGFlow 建立索引，应用会将原索引标记为待重建。再次提交索引会使用保留的 Markdown。存放在旧服务、且没有对应本地解析记录的资料，需要通过文档入口重新导入。
+
+## PyTorch 论文测试
+
+在「文档工作台」上传 `pytorch_neurips19.pdf` 并运行解析。检查 Markdown 中的论文标题、`6.3 Benchmarks`、`Table 1`，并打开提取的图片。论文详情中的「测试论文查询」会载入下面的问题，并将检索限定在该文档。需要查看证据时，先为论文提交索引。也可以直接在「检索实验室」点击「PyTorch 论文用例」查看识别步骤。
+
+> 请帮我对比一下：PyTorch 与 TensorFlow 在论文表 1 中的 ResNet-50 和 MobileNet 训练吞吐量。
+
+| 步骤 | 预期结果 |
+| --- | --- |
+| 预处理 | 移除「请帮我」 |
+| 规则判定 | 闲聊、总结规则未命中。对比规则命中「对比一下」，得到 `compare` |
+| 检索词 | 移除「对比一下：」，保留模型、表号和吞吐量指标 |
+| 核对证据 | 表 1 中 PyTorch 和 TensorFlow 的 ResNet-50 吞吐量分别为 212 ± 1 和 200 ± 1，MobileNet 分别为 463 ± 17 和 216 ± 15，单位为图像/秒 |
+
+应用运行时，可以用 PowerShell 验收解析和意图接口。将文件路径换成论文在本机的路径。
+
+```powershell
+$query = '请帮我对比一下：PyTorch 与 TensorFlow 在论文表 1 中的 ResNet-50 和 MobileNet 训练吞吐量。'
+python -m uv run --locked python scripts/smoke_live.py 'C:\path\to\pytorch_neurips19.pdf' --require-images --expect-markdown '6.3 Benchmarks' --expect-markdown 'Table 1' --query $query --expect-intent compare
+```
+
+已配置 Milvus 和嵌入模型时，追加 `--dataset-id default`，将 `default` 替换为实际知识库 ID，可继续验收索引、论文范围检索及检索词一致性。
 
 ## Docker 应用模式
 
@@ -314,7 +336,7 @@ queued → parsing → publishing → ready
 | 方法 | 路径 | 功能 |
 | --- | --- | --- |
 | GET | `/api/v1/status` | 非敏感配置状态 |
-| POST | `/api/v1/intent` | 接收 `query` 和可选的 `intent`，返回识别结果与检索词 |
+| POST | `/api/v1/intent` | 接收 `query` 和可选的 `intent`，返回预处理、规则匹配、意图和检索词 |
 | POST | `/api/v1/examples/{mineru,minio,milvus,embeddings}` | 运行对应的服务示例，使用内置输入 |
 | GET | `/api/v1/documents` | 文档列表 |
 | GET | `/api/v1/documents/{id}` | 统一文档对象 |

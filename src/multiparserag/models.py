@@ -74,6 +74,20 @@ class IntentResponse(StrictModel):
     retrieval_query: str | None = Field(description="向量检索使用的查询。跳过检索时为 null。")
 
 
+class IntentRuleCheck(StrictModel):
+    intent: UserIntent
+    match: str | None = Field(description="规则命中的文本。未命中时为 null。")
+
+
+class IntentTrace(IntentResponse):
+    mode: Literal["auto", "manual"]
+    normalized_query: str
+    removed_prefix: str | None
+    rule_checks: list[IntentRuleCheck]
+    retrieval_action: Literal["keep", "rewrite", "skip"]
+    removed_instruction: str | None
+
+
 class ContextRequest(IntentRequest):
     dataset_ids: list[str] = Field(default_factory=list, max_length=20)
     document_ids: list[str] = Field(default_factory=list, max_length=100)
