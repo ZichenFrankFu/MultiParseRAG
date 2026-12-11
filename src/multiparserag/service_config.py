@@ -12,7 +12,9 @@ from .models import StrictModel
 ServiceName = Literal["mineru", "minio", "milvus", "embeddings"]
 SERVICE_NAMES: tuple[ServiceName, ...] = ("mineru", "minio", "milvus", "embeddings")
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
-MINERU_VERSION = "4.1.7"
+MINERU_VERSION = "3.1.15"
+MINERU_LEGACY_VERSION = "4.1.7"
+SERVICE_SETTINGS_VERSION = 2
 LOCAL_MINIO_ENDPOINT = "127.0.0.1:19000"
 LOCAL_MILVUS_URI = "http://127.0.0.1:19530"
 LOCAL_OLLAMA_URL = "http://127.0.0.1:11435"
@@ -25,6 +27,7 @@ class ServiceOptions(StrictModel):
 
     managed: list[ServiceName] | None = Field(None, max_length=4)
     mineru_mode: Literal["http", "cli"] | None = None
+    mineru_protocol: Literal["3.1", "4.1"] | None = None
     mineru_base_url: str | None = None
     mineru_tier: Literal["flash", "basic", "standard", "advanced"] | None = None
     mineru_api_key: SecretStr | None = None
@@ -58,7 +61,7 @@ class ServiceOptions(StrictModel):
         if "mineru" in managed:
             values.update(
                 mineru_mode="cli",
-                mineru_tier="flash",
+                mineru_protocol="3.1",
                 mineru_command=str(mineru_binary(base)),
             )
         if "minio" in managed:
@@ -100,30 +103,43 @@ class ServiceOptions(StrictModel):
         return options
 
     def save(self, path: Path):
-        values = self.model_dump(exclude_none=True)
-        for name in values:
+        options = self.model_dump(exclude_none=True)
+        for name in options:
             value = getattr(self, name)
             if isinstance(value, SecretStr):
-                values[name] = value.get_secret_value()
+                options[name] = value.get_secret_value()
         with tempfile.NamedTemporaryFile(
             mode="w", encoding="utf-8", dir=path.parent, delete=False
         ) as handle:
             temporary = Path(handle.name)
             try:
-                json.dump(values, handle, ensure_ascii=False, indent=2)
+                json.dump(
+                    {"version": SERVICE_SETTINGS_VERSION, "options": options},
+                    handle,
+                    ensure_ascii=False,
+                    indent=2,
+                )
                 handle.close()
                 os.replace(temporary, path)
             finally:
                 temporary.unlink(missing_ok=True)
 
 
+def runtime_root(settings: Settings) -> Path:
+    return settings.compose_file.resolve().parent / ".runtime"
+
+
 def mineru_root(settings: Settings) -> Path:
-    return settings.data_dir.resolve() / "services" / f"mineru-{MINERU_VERSION}"
+    return runtime_root(settings) / f"mineru-{MINERU_VERSION}"
 
 
 def mineru_binary(settings: Settings) -> Path:
-    executable = "Scripts/mineru-kit.exe" if os.name == "nt" else "bin/mineru-kit"
+    executable = "Scripts/mineru.exe" if os.name == "nt" else "bin/mineru"
     return mineru_root(settings) / executable
+
+
+def mineru_target_version(settings: Settings) -> str:
+    return MINERU_VERSION if settings.mineru_protocol == "3.1" else MINERU_LEGACY_VERSION
 
 
 class ServiceState(StrictModel):
@@ -133,6 +149,7 @@ class ServiceState(StrictModel):
 
 class ServiceConfiguration(StrictModel):
     editable: bool
+    runtime_dir: str
     options: ServiceOptions
     effective: ServiceOptions
     services: dict[ServiceName, ServiceState]

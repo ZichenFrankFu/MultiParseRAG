@@ -91,6 +91,51 @@
         }
       }
     },
+    "/api/v1/services/{name}/prepare": {
+      "post": {
+        "summary": "Prepare Service",
+        "operationId": "prepare_service_api_v1_services__name__prepare_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "mineru",
+                "minio",
+                "milvus",
+                "embeddings"
+              ],
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/examples/mineru": {
       "post": {
         "summary": "Mineru Example",
@@ -106,7 +151,8 @@
               }
             }
           }
-        }
+        },
+        "deprecated": true
       }
     },
     "/api/v1/examples/minio": {
@@ -124,7 +170,8 @@
               }
             }
           }
-        }
+        },
+        "deprecated": true
       }
     },
     "/api/v1/examples/milvus": {
@@ -142,7 +189,8 @@
               }
             }
           }
-        }
+        },
+        "deprecated": true
       }
     },
     "/api/v1/examples/embeddings": {
@@ -160,7 +208,8 @@
               }
             }
           }
-        }
+        },
+        "deprecated": true
       }
     },
     "/api/v1/documents": {
@@ -1637,6 +1686,10 @@
             "type": "boolean",
             "title": "Editable"
           },
+          "runtime_dir": {
+            "type": "string",
+            "title": "Runtime Dir"
+          },
           "options": {
             "$ref": "#/components/schemas/ServiceOptions"
           },
@@ -1663,6 +1716,7 @@
         "type": "object",
         "required": [
           "editable",
+          "runtime_dir",
           "options",
           "effective",
           "services"
@@ -1706,6 +1760,21 @@
               }
             ],
             "title": "Mineru Mode"
+          },
+          "mineru_protocol": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "3.1",
+                  "4.1"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mineru Protocol"
           },
           "mineru_base_url": {
             "anyOf": [

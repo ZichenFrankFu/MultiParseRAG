@@ -12,6 +12,9 @@ def settings(tmp_path):
     return Settings(
         _env_file=None,
         data_dir=tmp_path,
+        compose_file=tmp_path / "compose.yaml",
+        manage_local_services=False,
+        mineru_protocol="4.1",
         storage_backend="local",
         public_base_url="http://testserver",
         milvus_dataset_ids="kb-1",

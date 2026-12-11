@@ -72,6 +72,14 @@ class Milvus:
             raise ServiceError("请求包含未授权的知识库。", 403)
         return selected
 
+    def check_ready(self) -> str:
+        try:
+            version = self.client.get_server_version(timeout=RPC_TIMEOUT)
+            self.client.list_collections(timeout=RPC_TIMEOUT)
+        except (MilvusException, RpcError) as exc:
+            raise ServiceError(f"无法连接 Milvus（{self.settings.milvus_uri}）。", 503) from exc
+        return f"Milvus {version} 已连接"
+
     @property
     def _embedding_key(self) -> str:
         signature = f"1\n{self.embeddings.model}\n{self.settings.embedding_dimension}"

@@ -1,5 +1,11 @@
 # v0.0.1 验证记录
 
+## MinerU 3.1 与项目内运行目录
+
+- 安装并调用了实际的 MinerU 3.1.15 CPU `pipeline`。Chromium 上传一页包含表格和插图的论文 PDF，验证了 Markdown、三张图片、签名链接、问题输入、实际检索证据和最终提示词。重启后读取了同一份查询记录。
+- Milvus Standalone 2.6.14 和 Ollama 0.40.22 / `bge-m3` 使用实际服务。MinIO 连接、匿名图片与私有 Markdown 通过 S3 兼容测试服务验证。
+- 61 项自动化测试覆盖了旧配置迁移、按需准备、归档导入和缺失时重建。Ruff、OpenAPI、JavaScript 与 Compose 配置检查通过。Windows Docker Desktop 的启动和镜像导入仍需实机复验。
+
 ## 原论文工作流与本机服务
 
 - 用上传的 12 页 PyTorch 原论文验证按需安装和调用 MinerU 4.1.7。Markdown 保留第 6.3 节和表 1，输出包含 3 张插图与第 8 页的表格原图。Flash 的多层表头存在错位，表格原图可用于逐列核对。

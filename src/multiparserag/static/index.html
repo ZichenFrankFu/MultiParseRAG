@@ -64,15 +64,8 @@
           </aside>
           <div class="workspace-detail" id="task-detail">
             <section class="card empty-detail" id="empty-detail">
-              <h2>PyTorch 论文用例</h2>
-              <p>上传 NeurIPS 2019 原论文，解析后使用测试问题检索表 1。</p>
-              <div class="detail-actions">
-                <a class="button secondary" id="paper-source"
-                  href="https://proceedings.neurips.cc/paper_files/paper/2019/file/bdbca288fee7f92f2bfa9f7012727740-Paper.pdf"
-                  target="_blank" rel="noopener noreferrer">下载原论文 ↗</a>
-                <button class="button primary" id="choose-paper">选择 PDF</button>
-                <button class="button secondary" data-view="settings">服务配置</button>
-              </div>
+              <h2>上传或选择文档</h2>
+              <p>在这里查看解析、发布、索引和检索记录。</p>
             </section>
             <section class="card detail-card" id="document-detail" hidden>
               <div class="card-title">
@@ -115,7 +108,6 @@
               <section class="workflow-section" id="document-rag" hidden>
                 <div class="card-title">
                   <h3>检索与提示词</h3>
-                  <button id="paper-document-button" class="button secondary" hidden>填入论文测试问题</button>
                 </div>
                 <div class="index-controls">
                   <label for="document-dataset">知识库</label>
@@ -123,7 +115,7 @@
                   <button class="button secondary" id="index-button">建立索引</button>
                   <span id="index-details" class="example-caption"></span>
                 </div>
-                <label class="field-title" for="document-query">测试问题</label>
+                <label class="field-title" for="document-query">问题</label>
                 <textarea id="document-query" rows="3" maxlength="4000"></textarea>
                 <div class="query-actions">
                   <button class="button primary" id="run-document-query">运行检索</button>
@@ -204,11 +196,12 @@
         <div class="page-heading">
           <h1 id="connections-heading">连接与配置</h1>
           <div class="detail-actions">
-            <button class="button secondary" id="run-all-examples">测试全部服务</button>
-            <button class="button primary" id="prepare-local-services" hidden>准备本机服务</button>
+            <button class="button primary" id="prepare-all-services">准备并检查服务</button>
+            <button class="button secondary" id="prepare-local-services" hidden>切换为本机托管</button>
           </div>
         </div>
         <p class="notice" id="connection-notice" role="status" hidden></p>
+        <p class="service-config" id="runtime-location" hidden></p>
         <details class="card settings-card" id="auth-settings">
           <summary>访问密钥</summary>
           <div class="token-row">

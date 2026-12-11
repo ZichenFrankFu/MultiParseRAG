@@ -13,12 +13,13 @@ from multiparserag.adapters import storage
 from multiparserag.main import create_app
 
 
-def test_paper_entry_uses_the_official_pdf_and_an_empty_catalog_stays_empty(settings):
+def test_workbench_starts_without_a_builtin_paper(settings):
     settings.api_key = SecretStr("workbench-key")
     with TestClient(create_app(settings)) as client:
         page = client.get("/")
-        assert "proceedings.neurips.cc/paper_files/paper/2019" in page.text
-        assert client.get("/static/examples/completed-demo.json").status_code == 404
+        assert "上传 PDF" in page.text
+        assert "论文用例" not in page.text
+        assert "/examples/" not in client.get("/static/app.js").text
         assert client.get("/api/v1/documents", headers={"X-API-Key": "workbench-key"}).json() == {
             "items": []
         }

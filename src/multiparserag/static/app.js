@@ -1,8 +1,5 @@
 "use strict";
 const $ = (selector) => document.querySelector(selector);
-const paperSha256 = "992171580c25f561f9d75960c296d3639af617a6a9aeb2251ead45e70bdea275";
-const paperQuery = "请帮我对比一下：PyTorch 与 TensorFlow 在论文表 1（Table 1）中的 ResNet-50 和 MobileNet 训练吞吐量。";
-const examplesPath = "/static/examples/";
 const state = {
   documents: [],
   selectedId: null,
@@ -122,7 +119,6 @@ function selectFile(file) {
 $("#file-input").addEventListener("change", (event) =>
   selectFile(event.target.files[0]),
 );
-$("#choose-paper").addEventListener("click", () => $("#file-input").click());
 for (const eventName of ["dragover", "dragleave", "drop"])
   $("#dropzone").addEventListener(eventName, (event) => {
     event.preventDefault();
@@ -179,7 +175,7 @@ function renderDocuments() {
   const items = docs.map((doc) => ({
     id: doc.document_id,
     title: doc.filename,
-    description: isPaperCase(doc) ? "PyTorch 原论文" : new Date(doc.created_at).toLocaleDateString("zh-CN"),
+    description: new Date(doc.created_at).toLocaleDateString("zh-CN"),
     status: doc.status,
     label: workflowComplete(doc)
       ? "已完成"
@@ -217,12 +213,8 @@ function selectedDocument() {
   return state.documents.find((doc) => doc.document_id === state.selectedId);
 }
 
-function isPaperCase(doc) {
-  return doc?.source_sha256 === paperSha256;
-}
-
 function workflowComplete(doc) {
-  return Boolean(doc.last_query?.result.evidence.length && (!isPaperCase(doc) || doc.markdown_object));
+  return Boolean(doc.last_query?.result.evidence.length);
 }
 
 function renderWorkflow(doc, indexing, querying) {
@@ -280,10 +272,8 @@ function renderDetail() {
   $("#detail-title").textContent = doc.filename;
   $("#download-button").hidden = !ready;
   $("#retry-button").hidden = doc.status !== "failed";
-  $("#document-outputs").hidden = !ready;
+  $("#document-outputs").hidden = !ready && !doc.parser.name;
   $("#document-rag").hidden = !ready;
-  $("#paper-document-button").hidden = !isPaperCase(doc);
-  $("#paper-document-button").disabled = querying;
   $("#document-query").disabled = querying;
   $("#run-document-query").disabled = indexing || querying;
   $("#run-document-query").textContent = querying ? "正在运行…" : "运行检索";
@@ -312,11 +302,14 @@ function renderDetail() {
   }
   $("#publication-actions").hidden = !doc.markdown_object;
   $("#publication-note").hidden = Boolean(doc.markdown_object);
-  $("#publication-note").textContent = doc.storage_backend === "local"
-    ? "当前使用本地文件存储。"
-    : "为已有 MinIO 配置 Markdown 桶可生成文本链接。";
+  $("#publication-note").textContent = !ready
+    ? "发布尚未完成。"
+    : doc.storage_backend === "local"
+      ? "当前使用本地文件存储。"
+      : "为已有 MinIO 配置 Markdown 桶可生成文本链接。";
   $("#parser-details").textContent = [
-    doc.parser.name, doc.parser.target_version, doc.parser.mode?.toUpperCase(), doc.parser.tier,
+    doc.parser.name, doc.parser.target_version, doc.parser.mode?.toUpperCase(),
+    doc.parser.backend ?? doc.parser.tier,
   ].filter(Boolean).join(" · ");
   $("#markdown-preview").textContent = doc.markdown || statuses[doc.status];
   if ($("#document-manifest").open)
@@ -385,8 +378,7 @@ async function refresh(replace = false) {
     if (state.listRequest !== request || revision !== state.documentRevision) return;
     state.documents = data.items;
     if (!selectedDocument()) {
-      const paper = data.items.find((doc) => isPaperCase(doc) && workflowComplete(doc));
-      state.selectedId = paper?.document_id ?? data.items[0]?.document_id ?? null;
+      state.selectedId = data.items[0]?.document_id ?? null;
     }
     errorNote.hidden = true;
     $("#empty-catalog").textContent = "暂无文档";
@@ -494,11 +486,6 @@ $("#index-button").addEventListener("click", async () => {
 $("#document-query").addEventListener("input", (event) =>
   state.queryDrafts.set(state.selectedId, event.target.value),
 );
-$("#paper-document-button").addEventListener("click", () => {
-  state.queryDrafts.set(state.selectedId, paperQuery);
-  $("#document-query").value = paperQuery;
-  $("#document-query").focus();
-});
 $("#run-document-query").addEventListener("click", async () => {
   const doc = selectedDocument();
   const query = $("#document-query").value.trim();
@@ -685,89 +672,22 @@ $("#copy-context").addEventListener("click", () => {
     copyPrompt(state.context.augmented_prompt, $("#context-preview"));
 });
 
-function showMineruExample(output, result) {
-  output.append(
-    node("p", `Markdown · ${result.tier}`, "example-caption"),
-    node("pre", result.markdown, "code-panel"),
-  );
-}
-
-async function showMinioExample(output, result) {
-  const link = node("a", result.url, "example-url");
-  link.href = result.url;
-  link.setAttribute("aria-label", "打开 MinIO 图片");
-  link.target = "_blank";
-  link.rel = "noopener noreferrer";
-  const image = node("img", undefined, "example-image");
-  image.alt = "MinIO 示例图表";
-  const url = new URL(result.url);
-  url.searchParams.set("example_test", Date.now());
-  output.append(link, image);
-  let timeout;
-  try {
-    image.src = url.href;
-    await Promise.race([
-      image.decode(),
-      new Promise((_, reject) => {
-        timeout = setTimeout(reject, 15000);
-      }),
-    ]);
-  } catch {
-    image.remove();
-    throw new Error("MinIO 已上传图片。浏览器读取失败，请检查 MPR_MINIO_PUBLIC_BASE_URL。");
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-function showMilvusExample(output, result) {
-  const vectors = new Map(result.records.map(({ title, vector }) => [title, vector]));
-  const table = node("table", undefined, "example-table");
-  const head = table.createTHead().insertRow();
-  for (const label of ["召回片段", "样本向量", "相似度"]) {
-    const header = node("th", label);
-    header.scope = "col";
-    head.append(header);
-  }
-  const body = table.createTBody();
-  for (const { title, score } of result.hits) {
-    const row = body.insertRow();
-    row.insertCell().textContent = title;
-    row.insertCell().textContent = JSON.stringify(vectors.get(title));
-    row.insertCell().textContent = score.toFixed(3);
-  }
-  output.append(
-    node("p", `查询向量 [${result.query_vector.join(", ")}]`, "example-caption"),
-    table,
-  );
-}
-
-function showEmbeddingExample(output, result) {
-  output.append(
-    node("p", result.text, "example-caption"),
-    node("p", `${result.model} · ${result.dimension} 维 · 向量前几项`, "example-caption"),
-    node("pre", JSON.stringify(result.vector_preview.map((value) => Number(value.toPrecision(4)))), "code-panel"),
-  );
-}
-
-const serviceExamples = [
+const serviceConfigs = [
   {
     id: "mineru",
     name: "MinerU",
-    input: ["示例 PDF ↗", examplesPath + "sample-report.pdf"],
-    summary: (cfg) => cfg.mineru_mode === "cli" ? `CLI · ${cfg.mineru_tier}` : cfg.mineru_base_url,
+    summary: (cfg) => cfg.mineru_mode === "cli" ? `${cfg.mineru_protocol} · CLI` : cfg.mineru_base_url,
     fields: [
       ["mineru_mode", "连接方式", ["http", "cli"]],
-      ["mineru_base_url", "file-parse-server 地址"],
-      ["mineru_tier", "解析档位", ["flash", "basic", "standard", "advanced"]],
+      ["mineru_protocol", "API 版本", ["3.1", "4.1"]],
+      ["mineru_base_url", "API 地址"],
+      ["mineru_tier", "4.1 解析档位", ["flash", "basic", "standard", "advanced"]],
       ["mineru_api_key", "访问密钥", "password"],
     ],
-    render: showMineruExample,
   },
   {
     id: "minio",
     name: "MinIO",
-    input: ["示例 PNG ↗", examplesPath + "sample-chart.png"],
     summary: (cfg) => cfg.storage_backend === "minio" ? cfg.minio_endpoint : "文档使用本地存储",
     fields: [
       ["storage_backend", "文档存储", ["minio", "local"]],
@@ -780,7 +700,6 @@ const serviceExamples = [
       ["minio_markdown_bucket", "私有 Markdown 桶"],
       ["minio_region", "S3 区域"],
     ],
-    render: showMinioExample,
   },
   {
     id: "milvus",
@@ -792,7 +711,6 @@ const serviceExamples = [
       ["milvus_collection", "集合", "text", true],
       ["milvus_dataset_ids", "知识库 ID（逗号分隔）", "text", true],
     ],
-    render: showMilvusExample,
   },
   {
     id: "embeddings",
@@ -804,7 +722,6 @@ const serviceExamples = [
       ["embedding_dimension", "向量维度", "number"],
       ["embedding_api_key", "访问密钥", "password"],
     ],
-    render: showEmbeddingExample,
   },
 ];
 
@@ -821,7 +738,7 @@ function connectionNotice(message, error = false) {
 
 function syncServiceButtons() {
   const testing = [...serviceCards.values()].some((card) => card.testing);
-  $("#run-all-examples").disabled = savingServices || testing;
+  $("#prepare-all-services").disabled = savingServices || testing;
   $("#prepare-local-services").disabled = savingServices || testing;
   for (const card of serviceCards.values()) {
     card.save.disabled = savingServices || testing;
@@ -831,15 +748,27 @@ function syncServiceButtons() {
 
 function configureCard(service, fields, mode, settings) {
   const managed = mode.value === "managed";
-  for (const [name, label, type, local] of service.fields) {
+  const values = managed ? settings?.effective : settings?.options;
+  const protocol = values?.mineru_protocol ?? fields.get("mineru_protocol")?.value;
+  for (const [name, , type, local] of service.fields) {
     const field = fields.get(name);
-    field.parentElement.hidden = managed && !local;
-    field.disabled = managed && !local;
-    if (settings) {
-      const values = managed ? settings.effective : settings.options;
+    field.disabled = (managed && !local) || (name === "mineru_tier" && protocol !== "4.1");
+    field.parentElement.hidden = field.disabled;
+    if (values) {
       field.value = type === "password" ? "" : values[name] ?? "";
     }
   }
+}
+
+function renderServiceState(card, state) {
+  const status = state?.status || "idle";
+  card.badge.className = `badge ${status === "working" ? "parsing" : status}`;
+  card.badge.textContent = {
+    idle: "待启动或检查", working: "准备中", ready: "已就绪", failed: "失败",
+  }[status];
+  card.note.textContent = state?.detail || "";
+  card.note.className = status === "failed" ? "notice error" : "service-config service-note";
+  card.note.hidden = !card.note.textContent;
 }
 
 async function saveServices(changes) {
@@ -847,12 +776,6 @@ async function saveServices(changes) {
   syncServiceButtons();
   try {
     connections = await api("/services", { method: "PUT", body: JSON.stringify(changes) });
-    for (const card of serviceCards.values()) {
-      card.output.hidden = true;
-      card.errorNote.hidden = true;
-      card.badge.textContent = "未测试";
-      card.badge.className = "badge";
-    }
     renderServiceConfiguration();
     await loadStatus();
     connectionNotice("服务配置已保存。");
@@ -867,18 +790,25 @@ async function saveServices(changes) {
 }
 
 function renderServiceConfiguration() {
-  $("#prepare-local-services").hidden = !connections?.editable;
-  for (const { service, config, details, mode, fields } of serviceCards.values()) {
+  const managedServices = connections?.effective.managed ?? [];
+  $("#prepare-local-services").hidden =
+    !connections?.editable || managedServices.length === serviceConfigs.length;
+  const runtime = $("#runtime-location");
+  runtime.hidden = !managedServices.length;
+  runtime.textContent = managedServices.length ? `本机运行目录 ${connections.runtime_dir}` : "";
+  for (const card of serviceCards.values()) {
+    const { service, config, details, mode, fields } = card;
     details.hidden = !connections?.editable;
     if (!connections) {
       config.textContent = "";
       continue;
     }
-    const managed = connections.effective.managed.includes(service.id);
+    const managed = managedServices.includes(service.id);
     mode.value = managed ? "managed" : "external";
     config.textContent =
       `${managed ? "本机托管" : "已有配置"} · ${service.summary(connections.effective)}`;
     configureCard(service, fields, mode, connections);
+    renderServiceState(card, connections.services[service.id]);
   }
 }
 
@@ -897,9 +827,8 @@ async function refreshServiceProgress() {
   try {
     const { services } = await api("/services", { signal: AbortSignal.timeout(5000) });
     for (const [id, card] of serviceCards) {
-      if (card.testing && services[id]?.status === "working") {
-        card.badge.textContent = services[id].detail;
-      }
+      if (!card.testing || services[id]?.status === "working")
+        renderServiceState(card, services[id]);
     }
   } catch {
     // The test request reports errors separately.
@@ -908,33 +837,24 @@ async function refreshServiceProgress() {
 
 function buildServiceCards() {
   const list = $("#service-list");
-  const runAll = $("#run-all-examples");
-  for (const service of serviceExamples) {
+  const runAll = $("#prepare-all-services");
+  for (const service of serviceConfigs) {
     const card = node("article", undefined, "card service-card");
     card.dataset.service = service.id;
     const heading = node("div", undefined, "card-title");
-    const badge = node("span", "未测试", "badge");
+    const badge = node("span", "待启动或检查", "badge");
     badge.setAttribute("role", "status");
     heading.append(node("h3", service.name), badge);
     const config = node("p", "", "service-config");
     config.id = `service-${service.id}-config`;
     const actions = node("div", undefined, "service-actions");
-    const button = node("button", "连接测试", "button secondary");
+    const button = node("button", "准备并检查", "button secondary");
     button.type = "button";
-    button.setAttribute("aria-label", `运行 ${service.name} 示例`);
+    button.setAttribute("aria-label", `准备并检查 ${service.name}`);
     actions.append(button);
-    if (service.input) {
-      const link = node("a", service.input[0], "text-link");
-      link.href = service.input[1];
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      actions.append(link);
-    }
-    const output = node("div", undefined, "service-result");
-    output.hidden = true;
-    const errorNote = node("p", "", "notice error");
-    errorNote.hidden = true;
-    errorNote.setAttribute("role", "alert");
+    const note = node("p", "", "service-config service-note");
+    note.hidden = true;
+    note.setAttribute("aria-live", "polite");
     const details = node("details", undefined, "service-settings");
     details.hidden = true;
     details.append(node("summary", "配置"));
@@ -973,11 +893,12 @@ function buildServiceCards() {
     save.type = "submit";
     form.append(save);
     details.append(form);
-    card.append(heading, config, actions, errorNote, details, output);
+    card.append(heading, config, actions, note, details);
     list.append(card);
-    const controls = { service, config, button, badge, errorNote, save, output, details, fields, mode, testing: false };
+    const controls = { service, config, button, badge, note, save, details, fields, mode, testing: false };
     serviceCards.set(service.id, controls);
     mode.addEventListener("change", () => configureCard(service, fields, mode, connections));
+    fields.get("mineru_protocol")?.addEventListener("change", () => configureCard(service, fields, mode));
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (savingServices || !connections?.editable) return;
@@ -996,23 +917,12 @@ function buildServiceCards() {
     button.addEventListener("click", async () => {
       controls.testing = true;
       syncServiceButtons();
-      badge.className = "badge parsing";
-      badge.textContent = "正在准备";
-      errorNote.hidden = true;
-      output.hidden = true;
-      output.replaceChildren();
-      const started = performance.now();
+      renderServiceState(controls, { status: "working", detail: "正在准备服务" });
       try {
-        const result = await api(`/examples/${service.id}`, { method: "POST" });
-        output.hidden = false;
-        await service.render(output, result);
-        badge.className = "badge ready";
-        badge.textContent = `通过 · ${((performance.now() - started) / 1000).toFixed(1)} 秒`;
+        const result = await api(`/services/${service.id}/prepare`, { method: "POST" });
+        renderServiceState(controls, result);
       } catch (error) {
-        badge.className = "badge failed";
-        badge.textContent = "失败";
-        errorNote.textContent = error.message;
-        errorNote.hidden = false;
+        renderServiceState(controls, { status: "failed", detail: error.message });
       } finally {
         controls.testing = false;
         syncServiceButtons();
@@ -1023,8 +933,7 @@ function buildServiceCards() {
     for (const { button } of serviceCards.values()) button.click();
   });
   $("#prepare-local-services").addEventListener("click", async () => {
-    if (await saveServices({ managed: serviceExamples.map(({ id }) => id) })) {
-      connectionNotice("首次准备会下载组件和模型。");
+    if (await saveServices({ managed: serviceConfigs.map(({ id }) => id) })) {
       runAll.click();
     }
   });
@@ -1105,7 +1014,7 @@ async function start() {
 start();
 setInterval(() => {
   if (document.hidden) return;
-  if ([...serviceCards.values()].some((card) => card.testing)) refreshServiceProgress();
+  if (!$("#view-settings").hidden && connections) refreshServiceProgress();
   if (
     state.documents.some((d) =>
       ["queued", "parsing", "publishing"].includes(d.status),

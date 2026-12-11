@@ -40,6 +40,22 @@ class AssetStorage:
         self.settings = settings
         self.client = minio_client(settings) if settings.storage_backend == "minio" else None
 
+    def check_ready(self) -> str:
+        if self.client is None:
+            return "文档使用本地存储"
+        buckets = [self.settings.minio_bucket]
+        if self.settings.minio_markdown_bucket:
+            buckets.append(self.settings.minio_markdown_bucket)
+        try:
+            missing = [name for name in buckets if not self.client.bucket_exists(name)]
+        except Exception as exc:
+            raise ServiceError(
+                f"MinIO 无法访问存储桶（{self.settings.minio_endpoint}），请检查连接及凭证。", 503
+            ) from exc
+        if missing:
+            raise ServiceError(f"MinIO 缺少存储桶 {'、'.join(missing)}。", 503)
+        return f"存储桶可访问 · {'、'.join(buckets)}"
+
     def publish(self, document_id: str, path: Path, original_path: str) -> Asset:
         if path.stat().st_size > 25 * 1024 * 1024:
             raise ServiceError("单张图片超过 25 MiB。")

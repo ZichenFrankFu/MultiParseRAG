@@ -19,11 +19,22 @@ HTML_IMAGE = re.compile(r"(<img\b[^>]*?\bsrc\s*=\s*[\"\'])([^\"\']+)([\"\'])", r
 def table_crops(markdown_path: Path) -> dict[str, int]:
     structured = markdown_path.with_name("structured_content.json")
     if not structured.is_file():
-        return {}
+        structured = markdown_path.with_name(f"{markdown_path.stem}_content_list.json")
     try:
         data = json.loads(structured.read_text(encoding="utf-8"))
-    except (ValueError, UnicodeError):
+    except (OSError, ValueError):
         return {}
+    if isinstance(data, list):
+        return {
+            entry["img_path"]: entry["page_idx"] + 1
+            for entry in data
+            if isinstance(entry, dict)
+            and entry.get("type") == "table"
+            and isinstance(entry.get("img_path"), str)
+            and entry["img_path"]
+            and type(entry.get("page_idx")) is int
+            and entry["page_idx"] >= 0
+        }
     if not isinstance(data, dict) or not isinstance(data.get("pages"), list):
         return {}
     tables = {}

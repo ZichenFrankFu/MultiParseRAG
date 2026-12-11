@@ -19,7 +19,7 @@ from .models import (
     ServiceError,
 )
 from .repository import Repository
-from .service_config import MINERU_VERSION
+from .service_config import mineru_target_version
 from .services import ServiceSupervisor
 
 logger = logging.getLogger(__name__)
@@ -51,15 +51,21 @@ class Pipeline:
             if not (work / "mineru.zip").is_file():
                 self.services.ensure("mineru")
             markdown_path = self.parser.parse(work / "source.pdf", work, document_id)
+            mode_details = (
+                {"backend": "pipeline"}
+                if self.settings.mineru_protocol == "3.1"
+                else {"tier": self.settings.mineru_tier}
+            )
             self.repository.update(
                 document_id,
                 status="publishing",
+                markdown=markdown_path.read_text(encoding="utf-8"),
                 parser=pending.parser
                 or {
                     "name": "MinerU",
-                    "target_version": MINERU_VERSION,
+                    "target_version": mineru_target_version(self.settings),
                     "mode": self.settings.mineru_mode,
-                    "tier": self.settings.mineru_tier,
+                    **mode_details,
                 },
             )
             self.services.ensure("minio")

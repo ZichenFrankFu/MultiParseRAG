@@ -19,7 +19,9 @@ from .service_config import (
     ServiceState,
     mineru_binary,
     mineru_root,
+    runtime_root,
 )
+from .service_images import ServiceImages
 
 DOCKER_SERVICES = {
     "minio": ("minio", "http://127.0.0.1:19000/minio/health/ready", (19000, 19001)),
@@ -33,9 +35,11 @@ class ServiceSupervisor:
         self.settings = settings
         self.base = base
         self.managed = set(managed)
+        self.root = runtime_root(base)
         self.states: dict[ServiceName, ServiceState] = {}
         self.locks = {name: Lock() for name in SERVICE_NAMES}
         self.docker_lock = Lock()
+        self.archives: dict[str, tuple[Path, ...]] = {}
         self.storage_initialized = False
 
     def report(self, name: ServiceName, status: str, detail: str):
@@ -53,40 +57,76 @@ class ServiceSupervisor:
         except ServiceError as exc:
             self.report(name, "failed", exc.message)
             raise
-        self.report(name, "ready", "本机服务已就绪")
+        except OSError as exc:
+            message = "无法写入项目的 .runtime 目录，请检查写权限和磁盘空间。"
+            self.report(name, "failed", message)
+            raise ServiceError(message, 503) from exc
+        detail = f"MinerU {MINERU_VERSION} 已安装" if name == "mineru" else "本机服务已就绪"
+        self.report(name, "ready", detail)
 
     def _mineru(self):
         binary = mineru_binary(self.settings)
-        if binary.is_file():
+        if self._mineru_matches(binary):
             return
-        self.report("mineru", "working", "正在安装 MinerU 4.1.7")
+        self.report("mineru", "working", f"正在下载并安装 MinerU {MINERU_VERSION}")
         root = mineru_root(self.settings)
         root.parent.mkdir(parents=True, exist_ok=True)
         python = root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        cache = self.root / "python-cache"
         uv = shutil.which("uv")
         if uv:
-            if not python.is_file():
-                self._run(
-                    [uv, "venv", "--python", sys.executable, str(root)],
-                    120,
-                    "MinerU 环境创建失败，请检查 Python 和数据目录。",
-                )
-            install = [uv, "pip", "install", "--python", str(python)]
+            self._run(
+                [uv, "venv", "--clear", "--python", sys.executable, str(root)],
+                120,
+                "MinerU 环境创建失败，请检查 Python 和 .runtime 目录。",
+            )
+            install = [uv, "pip", "install", "--python", str(python), "--cache-dir", str(cache)]
+            if sys.platform != "darwin":
+                install += ["--torch-backend", "cpu"]
         else:
-            if not python.is_file():
+            self._run(
+                [sys.executable, "-m", "venv", "--clear", str(root)],
+                120,
+                "MinerU 环境创建失败，请检查 Python 和 .runtime 目录。",
+            )
+            install = [str(python), "-m", "pip", "install", "--cache-dir", str(cache)]
+            if sys.platform != "darwin":
                 self._run(
-                    [sys.executable, "-m", "venv", str(root)],
-                    120,
-                    "MinerU 环境创建失败，请检查 Python 和数据目录。",
+                    [
+                        *install,
+                        "--index-url",
+                        "https://download.pytorch.org/whl/cpu",
+                        "torch==2.9.1",
+                        "torchvision==0.24.1",
+                    ],
+                    900,
+                    "下载 MinerU 所需的 CPU PyTorch 失败，请查看 .runtime/logs/services.log。",
                 )
-            install = [str(python), "-m", "pip", "install"]
         self._run(
-            [*install, f"mineru=={MINERU_VERSION}"],
+            [
+                *install,
+                f"mineru[pipeline]=={MINERU_VERSION}",
+                "torch==2.9.1",
+                "torchvision==0.24.1",
+                "httpx[socks]",
+                "requests[socks]",
+            ],
             900,
-            "MinerU 安装失败，请检查 PyPI 访问和可用磁盘空间。",
+            "MinerU 安装失败，请查看 .runtime/logs/services.log。",
         )
+        if not self._mineru_matches(binary):
+            raise ServiceError(f"安装后未检测到 MinerU {MINERU_VERSION}，请重试。", 503)
+
+    def _mineru_matches(self, binary: Path) -> bool:
         if not binary.is_file():
-            raise ServiceError("MinerU 安装完成后找不到 mineru-kit，请重试准备。", 503)
+            return False
+        try:
+            version = self._run(
+                [str(binary), "--version"], 30, "无法验证本机 MinerU 版本。", capture=True
+            )
+        except ServiceError:
+            return False
+        return version.split()[-1:] == [MINERU_VERSION]
 
     @staticmethod
     def _docker_binary() -> str:
@@ -144,11 +184,18 @@ class ServiceSupervisor:
     def _docker_service(self, name: ServiceName):
         service, health_url, ports = DOCKER_SERVICES[name]
         with httpx.Client(timeout=3, trust_env=False, follow_redirects=False) as client:
+            with self.docker_lock:
+                archives = self.archives.get(service, ())
+                if (
+                    not archives
+                    or not all(path.is_file() for path in archives)
+                    or not self._healthy(client, health_url)
+                ):
+                    self.report(name, "working", f"正在准备并启动 {service}")
+                    self.archives[service] = self._compose_up(service, ports)
+                    if name == "minio":
+                        self.storage_initialized = False
             if not self._healthy(client, health_url):
-                self.report(name, "working", "正在启动 Docker 服务")
-                with self.docker_lock:
-                    if not self._healthy(client, health_url):
-                        self._compose_up(service, ports)
                 self.report(name, "working", f"等待 {service} 就绪")
                 deadline = time.monotonic() + 180
                 while not self._healthy(client, health_url):
@@ -161,23 +208,29 @@ class ServiceSupervisor:
             if name == "embeddings":
                 self._prepare_model(client)
 
-    def _compose_up(self, service: str, ports: tuple[int, ...]):
+    def _compose_up(self, service: str, ports: tuple[int, ...]) -> tuple[Path, ...]:
         compose = self.base.compose_file.resolve()
         if not compose.is_file():
             raise ServiceError("找不到 compose.yaml，请从项目根目录启动工作台。", 503)
         docker = self._docker()
         env = os.environ.copy()
         env.update(
+            MPR_RUNTIME_DIR=self.root.as_posix(),
             MPR_MINIO_ACCESS_KEY=self.base.minio_access_key.get_secret_value(),
             MPR_MINIO_SECRET_KEY=self.base.minio_secret_key.get_secret_value(),
         )
+        command = [docker, "compose", "-f", str(compose)]
+        archives = ServiceImages(self.root, self._run).prepare(docker, command, service, env)
+        if service == "ollama":
+            (self.root / "models" / "ollama").mkdir(parents=True, exist_ok=True)
         port_list = "、".join(map(str, ports))
         self._run(
-            [docker, "compose", "-f", str(compose), "up", "-d", service],
+            [*command, "up", "-d", "--no-build", "--pull", "never", service],
             900,
-            f"{service} 启动失败，请检查 Docker 日志、镜像下载和端口 {port_list}。",
+            f"{service} 启动失败，请检查端口 {port_list} 和 .runtime/logs/services.log。",
             env=env,
         )
+        return archives
 
     def _prepare_model(self, client: httpx.Client):
         model = self.settings.embedding_model
@@ -206,17 +259,34 @@ class ServiceSupervisor:
         except httpx.HTTPError:
             return False
 
-    @staticmethod
-    def _run(command: list[str], timeout: int, error: str, **options):
+    def _run(
+        self, command: list[str], timeout: int, error: str, *, capture=False, **options
+    ) -> str:
         try:
-            subprocess.run(
-                command,
-                check=True,
-                timeout=timeout,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                **options,
-            )
+            if capture:
+                result = subprocess.run(
+                    command,
+                    check=True,
+                    timeout=timeout,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    **options,
+                )
+                return result.stdout.strip()
+            log_dir = self.root / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            with (log_dir / "services.log").open("ab") as log:
+                subprocess.run(
+                    command,
+                    check=True,
+                    timeout=timeout,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    **options,
+                )
+            return ""
         except (OSError, subprocess.SubprocessError) as exc:
             raise ServiceError(error, 503) from exc

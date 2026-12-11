@@ -1,3 +1,4 @@
+import json
 import logging
 from contextlib import contextmanager
 from threading import Lock
@@ -9,9 +10,11 @@ from .repository import Repository
 from .service_config import (
     LOOPBACK,
     SERVICE_NAMES,
+    SERVICE_SETTINGS_VERSION,
     ServiceConfiguration,
     ServiceOptions,
     ServiceState,
+    runtime_root,
 )
 from .services import ServiceSupervisor
 
@@ -27,11 +30,24 @@ class Runtime:
         self.path = settings.data_dir / "service-settings.json"
         self.lock = Lock()
         self.active = 0
-        self.options = ServiceOptions()
         self.editable = settings.host in LOOPBACK
+        default_managed = (
+            list(SERVICE_NAMES) if self.editable and settings.manage_local_services else []
+        )
+        self.options = ServiceOptions(managed=default_managed)
         if self.editable and self.path.is_file():
             try:
-                restored = ServiceOptions.model_validate_json(self.path.read_text(encoding="utf-8"))
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data.get("version") == SERVICE_SETTINGS_VERSION:
+                    restored = ServiceOptions.model_validate(data.get("options"))
+                else:
+                    # The old workbench began with every tool external, even with blank endpoints.
+                    restored = ServiceOptions.model_validate(data)
+                    restored.managed = default_managed
+                    if restored.mineru_protocol is None and restored.mineru_mode:
+                        restored.mineru_protocol = "4.1"
+                if restored.managed is None:
+                    restored.managed = default_managed
                 self.pipeline = self._build(restored)
                 self.options = restored
                 return
@@ -50,6 +66,7 @@ class Runtime:
             available = self.options.model_copy(update={"managed": []}).resolve(self.base)
             return ServiceConfiguration(
                 editable=editable,
+                runtime_dir=str(runtime_root(self.base)),
                 options=ServiceOptions.public(available, managed),
                 effective=ServiceOptions.public(self.pipeline.settings, managed),
                 services={

@@ -39,7 +39,15 @@ from .models import (
 )
 from .repository import Repository
 from .runtime import Runtime
-from .service_config import LOOPBACK, MINERU_VERSION, ServiceConfiguration, ServiceOptions
+from .service_config import (
+    LOOPBACK,
+    SERVICE_NAMES,
+    ServiceConfiguration,
+    ServiceName,
+    ServiceOptions,
+    ServiceState,
+    mineru_target_version,
+)
 
 
 class LinkIndexRequest(IndexRequest):
@@ -110,19 +118,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/status", dependencies=auth)
     def status():
-        current = runtime.pipeline.settings
+        pipeline = runtime.pipeline
+        current = pipeline.settings
+        checks = pipeline.services.states
         return {
             "version": __version__,
             "storage_backend": current.storage_backend,
             "mineru_mode": current.mineru_mode,
-            "mineru_target_version": MINERU_VERSION,
+            "mineru_target_version": mineru_target_version(current),
             "mineru_configured": current.mineru_mode == "http"
-            or bool(shutil.which(current.mineru_command)),
+            or "mineru" in pipeline.services.managed
+            or bool(shutil.which(pipeline.parser.command)),
             "milvus_configured": bool(current.dataset_ids),
             "embedding_configured": bool(current.embedding_model),
             "dataset_ids": current.dataset_ids,
             "max_upload_mb": settings.max_upload_mb,
-            "connectivity_verified": False,
+            "connectivity_verified": all(
+                name in checks and checks[name].status == "ready" for name in SERVICE_NAMES
+            ),
         }
 
     @app.get("/api/v1/services", response_model=ServiceConfiguration, dependencies=auth)
@@ -137,40 +150,62 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.pipeline = runtime.pipeline
         return runtime.configuration(True)
 
-    def test_service(name, perform):
+    def run_service(name: ServiceName, perform):
         with runtime.operation() as pipeline:
             services = pipeline.services
             services.report(name, "working", "正在准备服务")
             try:
                 services.ensure(name)
-                services.report(name, "working", "正在运行连接测试")
+                services.report(name, "working", "正在检查服务")
                 result = perform(pipeline)
             except ServiceError as exc:
                 services.report(name, "failed", exc.message)
                 raise
-            services.report(name, "ready", "连接测试通过")
+            services.report(name, "ready", result if isinstance(result, str) else "连接已验证")
             return result
 
-    @app.post("/api/v1/examples/mineru", response_model=MinerUExample, dependencies=auth)
+    @app.post("/api/v1/services/{name}/prepare", response_model=ServiceState, dependencies=auth)
+    def prepare_service(name: ServiceName):
+        def verify(pipeline):
+            if name == "mineru":
+                return pipeline.parser.check_ready()
+            if name == "minio":
+                return pipeline.storage.check_ready()
+            if name == "milvus":
+                return pipeline.vectors.check_ready()
+            embeddings = pipeline.vectors.embeddings
+            vector = embeddings.embed(["服务连接检查"])[0]
+            return f"{embeddings.model} · {len(vector)} 维向量"
+
+        return ServiceState(status="ready", detail=run_service(name, verify))
+
+    @app.post(
+        "/api/v1/examples/mineru", response_model=MinerUExample, dependencies=auth, deprecated=True
+    )
     async def mineru_example(request: Request):
         task = request.app.state.executor.submit(
-            test_service, "mineru", lambda pipeline: parse_sample(pipeline.parser)
+            run_service, "mineru", lambda pipeline: parse_sample(pipeline.parser)
         )
         return await asyncio.wrap_future(task)
 
-    @app.post("/api/v1/examples/minio", response_model=Asset, dependencies=auth)
+    @app.post("/api/v1/examples/minio", response_model=Asset, dependencies=auth, deprecated=True)
     def minio_example():
-        return test_service("minio", lambda pipeline: publish_sample(pipeline.storage))
+        return run_service("minio", lambda pipeline: publish_sample(pipeline.storage))
 
-    @app.post("/api/v1/examples/milvus", response_model=MilvusExample, dependencies=auth)
+    @app.post(
+        "/api/v1/examples/milvus", response_model=MilvusExample, dependencies=auth, deprecated=True
+    )
     def milvus_example():
-        return test_service("milvus", lambda pipeline: pipeline.vectors.run_example())
+        return run_service("milvus", lambda pipeline: pipeline.vectors.run_example())
 
-    @app.post("/api/v1/examples/embeddings", response_model=EmbeddingExample, dependencies=auth)
+    @app.post(
+        "/api/v1/examples/embeddings",
+        response_model=EmbeddingExample,
+        dependencies=auth,
+        deprecated=True,
+    )
     def embedding_example():
-        return test_service(
-            "embeddings", lambda pipeline: embed_sample(pipeline.vectors.embeddings)
-        )
+        return run_service("embeddings", lambda pipeline: embed_sample(pipeline.vectors.embeddings))
 
     @app.post("/api/v1/documents", status_code=202, response_model=Document, dependencies=auth)
     async def ingest(

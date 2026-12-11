@@ -11,7 +11,7 @@ v0.0.1 提供可运行的 Python 服务、基础 Web 工作台、解析与存储
 | 模块 | v0.0.1 行为 |
 | --- | --- |
 | 文档入口 | PDF 上传、大小与文件签名检查、任意业务元数据、持久化任务记录 |
-| MinerU | 本地 `mineru-kit` 或远程 `file-parse-server` 调用；保留 ZIP、Markdown、结构化 JSON 和图片 |
+| MinerU | 本机 MinerU 3.1 CLI 或已有 API，保存 ZIP、Markdown、结构化 JSON 和图片 |
 | MinIO | 发布图片和表格原图，生成私有 Markdown 对象的临时访问链接 |
 | 本地模式 | 图片存入本地目录，通过应用 `/assets/` 提供 HTTP 访问 |
 | 工作台 | 持久化文档任务、服务配置与按需启动、意图步骤、证据和注入后的提示词 |
@@ -25,68 +25,49 @@ PDF 的解析由 MinerU 完成。应用将生成的 Markdown 分块，用 OpenAI
 | 组件 | 固定边界 | 使用方式 |
 | --- | --- | --- |
 | Python | 3.11–3.13，推荐 3.12 | FastAPI、Pydantic、SQLite、静态 HTML/CSS/JS |
-| MinerU | `4.1.7` | 独立推理环境；CLI ZIP 或 `/v1/file_parse` 协议 |
+| MinerU | `3.1.15` | 独立 CPU 推理环境，支持 3.1 API 与已有 4.1 服务 |
 | MinIO Server | `RELEASE.2025-09-07T16-13-09Z` | 官方 Release 安装包构建镜像并校验 SHA256；SDK `7.2.20` |
-| Milvus | 2.6 系列 | 通过 PyMilvus 写入向量索引，按范围检索相似片段 |
+| Milvus | `2.6.14` | 通过 PyMilvus 写入向量索引，按范围检索相似片段 |
 | 向量模型 | OpenAI 兼容 `/embeddings` | 同一个模型用于文档分块和查找证据 |
 | Python 依赖 | `uv.lock` | `uv sync --locked`；Docker 使用带哈希的 `requirements.lock` |
 
-MinerU、Milvus 和向量模型作为独立服务运行。`flash` 适合快速验证，复杂排版、扫描 PDF 请使用 `basic` / `standard` 并安装对应运行时与模型。不同解析质量需要用真实资料评估。
+## Windows 启动
 
-## 一行启动
-
-准备 Python 3.12 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)，在仓库根目录运行。
+在项目根目录运行。首次使用前，安装 Docker Desktop 并完成初始化，选择 Linux 容器。
 
 ```powershell
-python -m uv run --locked multiparserag
+.\start.ps1
 ```
 
-打开 [工作台](http://127.0.0.1:8080)。在 Windows 上，首次使用本机托管服务前完成 [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) 安装和初始化，使用 Linux 容器。已有服务可直接在工作台配置。
+脚本使用 Python 3.12 和锁定的应用依赖。也可以直接执行 `python -m uv run --locked --python 3.12 multiparserag`。启动后打开 [工作台](http://127.0.0.1:8080)。
 
-### 准备服务
+### 按需运行服务
 
-在「连接与配置」点击「准备本机服务」。工作台保存本机托管配置，按需启动组件并执行四项连接测试。首次使用需要下载软件、容器镜像及模型。
+工作台默认托管本机服务。上传 PDF 时，应用准备 MinerU 并在发布阶段启动 MinIO。建立索引和查询时，应用准备 Milvus 与向量模型。「连接与配置」可以逐项准备并检查服务。首次准备会下载，Docker Engine 停止时会尝试启动 Docker Desktop。
 
-| 服务 | 本机托管 | 连接测试 |
+| 组件 | 固定版本或模型 | 项目根目录中的文件 |
 | --- | --- | --- |
-| MinerU | 在 `data/services/` 安装 MinerU 4.1.7，按任务调用 `mineru-kit` 的 `flash` 档位 | 解析测试 PDF 并显示实际 Markdown |
-| MinIO | S3 API `127.0.0.1:19000`，控制台 `127.0.0.1:19001` | 写入测试 PNG 并从浏览器读取 |
-| Milvus | Standalone 2.6.14，连接 `127.0.0.1:19530`，默认知识库 `papers` | 创建临时集合，写入与检索三条向量，完成后清理 |
-| 向量模型 | Ollama `127.0.0.1:11435`，自动下载 `bge-m3`，输出 1024 维向量 | 显示实际模型和返回向量 |
+| MinerU | `3.1.15`，CPU `pipeline` | `.runtime/mineru-3.1.15/`、`.runtime/python-cache/`、`.runtime/models/mineru-3.1.15/` |
+| MinIO | `RELEASE.2025-09-07T16-13-09Z` | `.runtime/images/` 中的镜像归档 |
+| Milvus | Standalone `2.6.14`，附带 etcd `3.5.25` | `.runtime/images/` 中的镜像归档 |
+| 向量模型 | Ollama `0.40.22` 和 `bge-m3`（1024 维） | `.runtime/images/` 和 `.runtime/models/ollama/` |
 
-MinIO、Milvus 和 Ollama 由项目的 Compose 文件启动。Windows 上遇到 Docker Engine 未启动时，工作台会尝试打开 Docker Desktop。连接卡片会显示准备状态或具体错误。通过测试后，上传和检索任务也会检查所需的托管服务并启动已停止的组件。
+应用校验 MinerU 的安装版本和容器镜像 ID。引擎缺少已有镜像时，从项目目录导入。项目归档缺失或无效时，重新下载或构建所需版本，再启动服务。MinIO 与 Milvus 的业务数据使用 Compose 数据卷。
 
-每个服务都可以在「配置」中选择已有服务。保存后立即用于新请求，配置保存在 `data/service-settings.json`，含填写的凭证。`.env` 提供未覆盖字段的默认值。设置了应用访问密钥时，在「连接与配置」填写 `MPR_API_KEY`。
+MinIO 的 S3 端口为 `19000`，Milvus 为 `19530`，Ollama 为 `11435`。服务卡片显示检查结果，安装和启动日志位于 `.runtime/logs/services.log`。使用 MinerU 3.1 CLI 的任务将解析日志写入 `data/documents/<文档 ID>/mineru.log`。
 
-- MinerU HTTP 地址指向 `file-parse-server`（默认端口 `8003`）。已有本地 CLI 可通过 `.env` 中的 `MPR_MINERU_COMMAND` 指定；Windows 使用 `mineru-kit.exe` 的完整路径。复杂资料可在已有服务上配置 `basic` 或 `standard`。有关运行时和模型见 [MinerU 4.1.7 文档](https://github.com/opendatalab/MinerU/tree/mineru-4.1.7-released)。
-- MinIO 使用专用公开图片桶和私有 Markdown 桶。工作台生成有效期 15 分钟的 Markdown 链接，源 PDF 和原始解析数据保存在应用数据目录。接入已有 MinIO 时，准备两个桶并填写图片桶的浏览器 URL（`http(s)://主机/图片桶`）。可使用 `uv run multiparserag-init-storage` 初始化 `.env` 配置的桶，此命令会设置图片桶的匿名读取 policy。
-- Milvus 的知识库 ID 用逗号分隔。已有向量服务填写包含 `/v1` 的 OpenAI 兼容地址、模型名和维度。切换向量模型时配置新集合，然后在文档详情点击「复验索引」重新建立对应索引。
+已有部署可在「连接与配置」选择外部服务并保存。新装或从旧配置升级时，可用 `MPR_MANAGE_LOCAL_SERVICES=false` 将初始模式设为外部服务。已保存的配置保存在 `data/service-settings.json`。
 
-## PyTorch 论文测试
+- MinerU 3.1 API 默认为 `http://127.0.0.1:8000`，提供 `/file_parse`。已有 MinerU 4.1 服务可选择 4.1 协议。已有 CLI 的位置由 `MPR_MINERU_COMMAND` 指定。[MinerU 3.1.15](https://pypi.org/project/mineru/3.1.15/)
+- MinIO 使用专用公开图片桶和私有 Markdown 桶。接入已有服务时，填写图片桶的浏览器 URL（`http(s)://主机/图片桶`）。`uv run multiparserag-init-storage` 可初始化 `.env` 配置的存储桶，并设置图片桶的匿名读取策略。
+- Milvus 的知识库 ID 用逗号分隔。已有向量服务填写包含 `/v1` 的 OpenAI 兼容地址、模型名和维度。切换模型时配置新集合，再在文档详情复验索引。
 
-在「文档工作台」下载 [PyTorch 的 NeurIPS 2019 原论文](https://proceedings.neurips.cc/paper_files/paper/2019/file/bdbca288fee7f92f2bfa9f7012727740-Paper.pdf)，上传 PDF 并点击「上传并解析」。
+## 查看文档工作流
 
-1. 查看上传任务、MinerU 解析状态和生成的 Markdown。在 `6.3 Benchmarks` 核对 `Table 1`，也可在已发布对象中打开表格原图。
-2. 在同一个任务打开 MinIO 图片。点击「生成 Markdown 链接」后，可直接打开 MinIO 上的文本对象。
-3. 点击「填入论文测试问题」或输入自己的问题，再点击「运行检索」。工作台会为该文档建立索引，并展示知识库、分块数量、模型和向量维度。
-4. 查看 User Intent 的原问题、去除的礼貌前缀、规则命中和检索词。在下方查看 Milvus 从该论文召回的带编号证据，以及注入证据后的完整提示词。
-5. 完成的论文任务和最后一次查询保存在本地。重新启动应用后可以直接打开该任务。
-
-> 请帮我对比一下：PyTorch 与 TensorFlow 在论文表 1（Table 1）中的 ResNet-50 和 MobileNet 训练吞吐量。
-
-| 模型 | PyTorch（图像/秒） | TensorFlow（图像/秒） |
-| --- | --- | --- |
-| ResNet-50 | 212 ± 2 | 200 ± 1 |
-| MobileNet | 463 ± 17 | 216 ± 15 |
-
-User Intent 去掉「请帮我」，命中「对比一下」并选择 `compare`。检索使用去掉对比指令后的查询，提示词保留用户原问题及 `[E1]` 等证据编号。
-
-应用运行后，可使用 PowerShell 验收同一条链路。已有知识库时，将 `papers` 替换为实际 ID。
-
-```powershell
-$query = '请帮我对比一下：PyTorch 与 TensorFlow 在论文表 1（Table 1）中的 ResNet-50 和 MobileNet 训练吞吐量。'
-python -m uv run --locked python scripts/smoke_live.py 'C:\path\to\pytorch_neurips19.pdf' --require-images --require-minio-markdown --expect-markdown '6.3 Benchmarks' --dataset-id papers --query $query --expect-intent compare --expect-evidence '212 ± 2' --expect-evidence '463 ± 17'
-```
+1. 上传自己的 PDF。查看上传状态、MinerU 版本和解析后的 Markdown。
+2. 查看 MinIO 图片和表格原图。点击「生成 Markdown 链接」获取有效期 15 分钟的文本链接。
+3. 输入问题并点击「运行检索」。任务详情显示知识库、分块数量、模型和向量维度。
+4. 查看 User Intent 的原问题、预处理、规则命中及检索词。核对 Milvus 召回的证据与注入证据后的提示词。最后一次查询随文档保存。
 
 ## Docker 应用模式
 
@@ -98,7 +79,7 @@ docker compose --profile app up --build -d
 
 应用容器启动前会运行图片桶初始化。浏览器 UI 在「连接与配置」中填写 `MPR_API_KEY`。主应用镜像以非 root 用户运行，数据使用命名 volume。
 
-容器默认通过 `host.docker.internal` 连接宿主机上的 MinerU（`8003`）、Milvus（`19530`）和向量模型（`11434`）。服务需监听容器可达的地址。可通过 `MPR_DOCKER_MILVUS_URI` 和 `MPR_DOCKER_EMBEDDING_BASE_URL` 指定 Milvus 和向量模型的远程地址。MinerU 官方包装服务暴露到受控网络时，应配合防火墙或代理鉴权。应用和 MinIO 的主机端口默认绑定 `127.0.0.1`。
+容器默认通过 `host.docker.internal` 连接宿主机上的 MinerU 3.1（`8000`）、Milvus（`19530`）和向量模型（`11434`）。服务需监听容器可达的地址。可用 `MPR_DOCKER_MINERU_BASE_URL`、`MPR_DOCKER_MILVUS_URI` 和 `MPR_DOCKER_EMBEDDING_BASE_URL` 指定这些服务的地址。MinerU 官方包装服务暴露到受控网络时，应配合防火墙或代理鉴权。应用和 MinIO 的主机端口默认绑定 `127.0.0.1`。
 
 ## 输入与输出契约
 
@@ -139,7 +120,7 @@ queued → parsing → publishing → ready
   "source_media_type": "application/pdf",
   "metadata": {"project": "example"},
   "status": "ready",
-  "parser": {"name": "MinerU", "target_version": "4.1.7", "mode": "http", "tier": "flash"},
+  "parser": {"name": "MinerU", "target_version": "3.1.15", "mode": "cli", "backend": "pipeline"},
   "markdown": "# 文档\n![图片](http://localhost:19000/multiparserag-images/.../image.png)",
   "markdown_url": "/api/v1/documents/8243174f-e81a-46f3-8cbb-43fd1d249bdd/markdown",
   "assets": [{
@@ -222,7 +203,7 @@ queued → parsing → publishing → ready
 | GET | `/api/v1/status` | 非敏感配置状态 |
 | GET / PUT | `/api/v1/services` | 查看配置和准备状态，或从本机工作台保存配置 |
 | POST | `/api/v1/intent` | 接收 `query` 和可选的 `intent`，返回预处理、规则匹配、意图和检索词 |
-| POST | `/api/v1/examples/{mineru,minio,milvus,embeddings}` | 运行对应的服务示例，使用内置输入 |
+| POST | `/api/v1/services/{name}/prepare` | 准备并检查对应服务 |
 | GET | `/api/v1/documents` | 文档列表 |
 | GET | `/api/v1/documents/{id}` | 统一文档对象 |
 | GET | `/api/v1/documents/{id}/markdown` | 下载 Markdown，遵循 API 鉴权 |
@@ -314,7 +295,7 @@ uv export --frozen --no-dev --no-emit-project --format requirements-txt --output
 
 ## 官方方案与资料
 
-- [MinerU 4.1.7](https://github.com/opendatalab/MinerU/tree/mineru-4.1.7-released)、[file-parse 协议](https://github.com/opendatalab/MinerU/blob/mineru-4.1.7-released/docs/en/usage/file_parse.md)
+- [MinerU 3.1.15](https://pypi.org/project/mineru/3.1.15/)、[3.1 HTTP API](https://github.com/opendatalab/MinerU/blob/mineru-3.1.15-released/mineru/cli/fast_api.py)
 - [MinIO Python SDK](https://github.com/minio/minio-py)、[MinIO Server](https://github.com/minio/minio)
 - [Milvus 2.6 Standalone](https://milvus.io/docs/install_standalone-docker-compose.md)、[PyMilvus SDK](https://milvus.io/api-reference/pymilvus/v2.6.x/About.md)
 - [FastAPI](https://fastapi.tiangolo.com/)、[uv](https://docs.astral.sh/uv/)

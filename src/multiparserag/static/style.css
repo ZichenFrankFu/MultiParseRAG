@@ -683,62 +683,25 @@ textarea {
 #connection-notice {
   margin-bottom: 12px;
 }
-.text-link,
-.example-url {
+.text-link {
   color: #496774;
   font-size: 12px;
 }
 .text-link:hover,
-.sidebar-link:hover,
-.example-url:hover {
+.sidebar-link:hover {
   text-decoration: underline;
 }
-.service-result,
-.service-card .notice {
+.service-card .notice,
+.service-note {
   margin: 10px 0 0;
 }
-.service-result {
-  padding-top: 9px;
-  border-top: 1px solid var(--line);
-  font-size: 12px;
-}
-.service-result .code-panel {
-  max-height: 220px;
-}
-.example-caption,
-.example-url {
+.example-caption {
   margin: 0 0 6px;
   color: #4c6571;
   overflow-wrap: anywhere;
 }
-.example-url {
-  display: block;
-}
-.example-image {
-  display: block;
-  width: 100%;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-}
-.example-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-variant-numeric: tabular-nums;
-}
-.example-table th,
-.example-table td {
-  padding: 6px 5px;
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.example-table th:last-child,
-.example-table td:last-child {
-  text-align: right;
-}
-.example-table tbody tr:first-child {
-  background: #eef6f3;
-  color: #2f6456;
+#runtime-location {
+  margin: 0 0 12px;
 }
 .settings-card {
   padding-block: 12px;

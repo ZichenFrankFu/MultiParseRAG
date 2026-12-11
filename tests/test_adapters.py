@@ -1,5 +1,6 @@
 import json
 import zipfile
+from pathlib import Path
 from unittest.mock import Mock
 
 import httpx
@@ -50,6 +51,56 @@ def test_mineru_http_polling_contract(settings, mineru_zip, monkeypatch):
     assert len(calls) == 3
     assert calls[-1].url.host == "parser"
     assert calls[-1].url.path == "/prefix/v1/file_parse/request1/result"
+
+
+def test_mineru_31_http_posts_the_legacy_zip_protocol(settings, mineru_zip, monkeypatch):
+    settings.mineru_protocol = "3.1"
+    settings.mineru_base_url = "http://parser/prefix"
+
+    def handler(request):
+        assert request.method == "POST"
+        assert request.url.path == "/prefix/file_parse"
+        body = request.read()
+        assert b'name="files"' in body
+        assert b'name="response_format_zip"' in body
+        assert b"pipeline" in body
+        return httpx.Response(200, content=mineru_zip)
+
+    use_transport(monkeypatch, handler)
+    source = settings.data_dir / "source.pdf"
+    source.write_bytes(b"%PDF-x")
+    markdown = MinerU(settings).parse(source, settings.data_dir, "request1")
+    assert markdown.name == "markdown.md"
+
+
+def test_mineru_31_cli_publishes_table_crops_and_uses_a_project_model_cache(settings, monkeypatch):
+    settings.mineru_protocol = "3.1"
+    settings.mineru_mode = "cli"
+    source = settings.data_dir / "source.pdf"
+    source.write_bytes(b"%PDF-x")
+    monkeypatch.delenv("MINERU_PROCESSING_WINDOW_SIZE", raising=False)
+
+    def run(command, **options):
+        assert command[:3] == ["mineru", "-p", str(source)]
+        assert command[-4:] == ["-b", "pipeline", "-m", "auto"]
+        assert ".runtime" in Path(options["env"]["HF_HOME"]).parts
+        assert options["env"]["MINERU_PROCESSING_WINDOW_SIZE"] == "1"
+        output = Path(command[command.index("-o") + 1]) / "source" / "auto"
+        (output / "images").mkdir(parents=True)
+        Image.new("RGB", (8, 8), "blue").save(output / "images/table.png")
+        (output / "source.md").write_text("Parsed table", encoding="utf-8")
+        (output / "source_content_list.json").write_text(
+            json.dumps([{"type": "table", "img_path": "images/table.png", "page_idx": 1}]),
+            encoding="utf-8",
+        )
+        (output / "source_origin.pdf").write_bytes(b"%PDF-x")
+
+    monkeypatch.setattr("multiparserag.adapters.mineru.shutil.which", lambda cmd: cmd)
+    monkeypatch.setattr("multiparserag.adapters.mineru.subprocess.run", run)
+    markdown = MinerU(settings).parse(source, settings.data_dir, "request1")
+    _, assets = publish_images(markdown, markdown.parent, "doc", AssetStorage(settings))
+    assert [(asset.kind, asset.page_number) for asset in assets] == [("table", 2)]
+    assert not (markdown.parent / "source_origin.pdf").exists()
 
 
 def test_mineru_rejects_json_success(settings, monkeypatch):

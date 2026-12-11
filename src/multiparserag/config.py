@@ -14,13 +14,15 @@ class Settings(BaseSettings):
     port: int = Field(8080, ge=1, le=65535)
     data_dir: Path = Path("data")
     compose_file: Path = Path("compose.yaml")
+    manage_local_services: bool = True
     api_key: SecretStr = SecretStr("")
     public_base_url: str = "http://localhost:8080"
     max_upload_mb: int = Field(25, ge=1, le=200)
     mineru_mode: Literal["http", "cli"] = "http"
-    mineru_base_url: str = "http://localhost:8003"
+    mineru_protocol: Literal["3.1", "4.1"] = "3.1"
+    mineru_base_url: str = "http://127.0.0.1:8000"
     mineru_api_key: SecretStr = SecretStr("")
-    mineru_command: str = "mineru-kit"
+    mineru_command: str = ""
     mineru_tier: Literal["flash", "basic", "standard", "advanced"] = "standard"
     parse_timeout_seconds: int = Field(900, ge=5, le=7200)
     storage_backend: Literal["minio", "local"] = "minio"
