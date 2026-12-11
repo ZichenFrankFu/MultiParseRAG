@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = Field(8080, ge=1, le=65535)
     data_dir: Path = Path("data")
+    compose_file: Path = Path("compose.yaml")
     api_key: SecretStr = SecretStr("")
     public_base_url: str = "http://localhost:8080"
     max_upload_mb: int = Field(25, ge=1, le=200)
@@ -28,6 +29,8 @@ class Settings(BaseSettings):
     minio_secret_key: SecretStr = SecretStr("local-development-change-this")
     minio_secure: bool = False
     minio_bucket: str = "multiparserag-images"
+    minio_markdown_bucket: str = ""
+    minio_region: str = "us-east-1"
     minio_public_base_url: str = "http://localhost:19000/multiparserag-images"
     milvus_uri: str = "http://localhost:19530"
     milvus_token: SecretStr = SecretStr("")
@@ -62,6 +65,12 @@ class Settings(BaseSettings):
                 raise ValueError(f"{name} must not include credentials, query, or fragment")
         if "://" in self.minio_endpoint:
             raise ValueError("minio_endpoint must be host:port, without a URL scheme")
+        if self.minio_markdown_bucket:
+            if self.minio_markdown_bucket == self.minio_bucket:
+                raise ValueError("Markdown and public images must use separate MinIO buckets")
+            public_path = urlparse(self.minio_public_base_url).path.rstrip("/")
+            if public_path != f"/{self.minio_bucket}":
+                raise ValueError("MinIO public URL must end with the image bucket at the root")
         if any(not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", dataset) for dataset in self.dataset_ids):
             raise ValueError("MPR_MILVUS_DATASET_IDS contains an invalid dataset ID")
         self.embedding_model = self.embedding_model.strip()

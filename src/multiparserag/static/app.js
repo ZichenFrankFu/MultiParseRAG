@@ -1,28 +1,28 @@
 "use strict";
 const $ = (selector) => document.querySelector(selector);
-const paperCaseButton = $("#paper-case-button");
-const paperDocumentButton = $("#paper-document-button");
-const completedExampleId = "completed-example";
+const paperSha256 = "992171580c25f561f9d75960c296d3639af617a6a9aeb2251ead45e70bdea275";
+const paperQuery = "请帮我对比一下：PyTorch 与 TensorFlow 在论文表 1（Table 1）中的 ResNet-50 和 MobileNet 训练吞吐量。";
 const examplesPath = "/static/examples/";
 const state = {
   documents: [],
-  completedExample: null,
   selectedId: null,
   file: null,
   status: null,
   context: null,
-  queryDocumentId: null,
   timer: null,
   uploading: false,
   listRequest: null,
   documentRevision: 0,
   renderedDocument: null,
   pendingIndexes: new Set(),
+  pendingQueries: new Set(),
+  queryDrafts: new Map(),
+  queryErrors: new Map(),
 };
 const statuses = {
   queued: "排队中",
   parsing: "解析中",
-  publishing: "发布图片",
+  publishing: "发布中",
   ready: "解析完成",
   failed: "处理失败",
 };
@@ -83,7 +83,7 @@ async function api(path, options = {}) {
 function view(name) {
   for (const section of document.querySelectorAll(".page-view"))
     section.hidden = section.id !== `view-${name}`;
-  for (const button of document.querySelectorAll("[data-view]")) {
+  for (const button of document.querySelectorAll(".nav-item[data-view]")) {
     const active = button.dataset.view === name;
     button.classList.toggle("active", active);
     if (active) button.setAttribute("aria-current", "page");
@@ -122,6 +122,7 @@ function selectFile(file) {
 $("#file-input").addEventListener("change", (event) =>
   selectFile(event.target.files[0]),
 );
+$("#choose-paper").addEventListener("click", () => $("#file-input").click());
 for (const eventName of ["dragover", "dragleave", "drop"])
   $("#dropzone").addEventListener(eventName, (event) => {
     event.preventDefault();
@@ -173,35 +174,17 @@ function taskRow(id) {
 
 function renderDocuments() {
   const docs = state.documents;
-  $("#stat-total").textContent = docs.length;
-  $("#stat-ready").textContent = docs.filter(
-    (d) => d.status === "ready",
-  ).length;
-  $("#stat-assets").textContent = docs.reduce(
-    (sum, d) => sum + d.assets.length,
-    0,
-  );
-  $("#stat-indexed").textContent = docs.filter(
-    (d) => d.index_status === "indexed",
-  ).length;
   const list = $("#document-list");
   const empty = $("#empty-catalog");
   const items = docs.map((doc) => ({
     id: doc.document_id,
     title: doc.filename,
-    description: new Date(doc.created_at).toLocaleDateString("zh-CN"),
+    description: isPaperCase(doc) ? "PyTorch 原论文" : new Date(doc.created_at).toLocaleDateString("zh-CN"),
     status: doc.status,
-    label: statuses[doc.status],
+    label: workflowComplete(doc)
+      ? "已完成"
+      : doc.index_status === "indexed" ? "已索引" : statuses[doc.status],
   }));
-  if (state.completedExample) {
-    items.unshift({
-      id: completedExampleId,
-      title: state.completedExample.title,
-      description: "内置用例",
-      status: "ready",
-      label: "已完成",
-    });
-  }
   empty.hidden = items.length > 0 || !$("#catalog-error").hidden;
   const rows = new Map(
     [...list.querySelectorAll(".document-row")].map((row) => [row.dataset.documentId, row]),
@@ -234,33 +217,82 @@ function selectedDocument() {
   return state.documents.find((doc) => doc.document_id === state.selectedId);
 }
 
+function isPaperCase(doc) {
+  return doc?.source_sha256 === paperSha256;
+}
+
+function workflowComplete(doc) {
+  return Boolean(doc.last_query?.result.evidence.length && (!isPaperCase(doc) || doc.markdown_object));
+}
+
+function renderWorkflow(doc, indexing, querying) {
+  const parsingDone = Boolean(doc.parser.name);
+  const error = doc.status === "failed";
+  const stages = [
+    ["ready", "已接收"],
+    parsingDone ? ["ready", "已解析"] : error ? ["failed", "失败"] :
+      doc.status === "parsing" ? ["parsing", "处理中"] : ["idle", "待解析"],
+    doc.markdown_object ? ["ready", "Markdown + " + doc.assets.length + " 张图"] :
+      doc.status === "ready" ? ["idle", doc.storage_backend === "minio" ? "已发布图片" : "本地输出"] :
+      error && parsingDone ? ["failed", "失败"] :
+      doc.status === "publishing" ? ["parsing", "发布中"] : ["idle", "待发布"],
+    indexing ? ["parsing", "建立中"] : doc.index_status === "indexed" ? ["ready", "已建立"] :
+      doc.index_status === "failed" ? ["failed", "失败"] : ["idle", "待索引"],
+    querying ? ["parsing", "检索中"] : doc.last_query?.result.evidence.length ? ["ready", "已生成提示词"] :
+      doc.last_query ? ["idle", "无检索证据"] : ["idle", "待检索"],
+  ];
+  for (const [index, item] of [...$("#workflow-progress").children].entries()) {
+    item.dataset.status = stages[index][0];
+    item.querySelector("span").textContent = stages[index][1];
+  }
+}
+
+function renderIndexControls(doc, indexing, querying) {
+  const datasets = state.status?.dataset_ids || [];
+  const select = $("#document-dataset");
+  const current = doc.dataset_id || select.value;
+  select.replaceChildren(...datasets.map((id) => new Option(id, id)));
+  if (!datasets.length) select.add(new Option("请配置知识库", ""));
+  if (datasets.includes(current)) select.value = current;
+  select.disabled = Boolean(doc.dataset_id) || indexing || querying || !datasets.length;
+  const button = $("#index-button");
+  button.disabled = indexing || querying || !datasets.length;
+  button.textContent = indexing ? "建立中…" : doc.index_status === "indexed" ? "复验索引" : "建立索引";
+  const info = doc.index_details;
+  $("#index-details").textContent = info
+    ? `${info.chunk_count} 个片段 · ${info.embedding_model} · ${info.embedding_dimension} 维`
+    : "";
+}
+
 function renderDetail() {
-  const showingExample = state.completedExample && state.selectedId === completedExampleId;
-  $("#completed-example").hidden = !showingExample;
   const doc = selectedDocument();
   $("#document-detail").hidden = !doc;
-  $("#empty-detail").hidden = Boolean(showingExample || doc);
-  if (!doc) return;
+  $("#empty-detail").hidden = Boolean(doc);
+  if (!doc) {
+    state.renderedDocument = null;
+    return;
+  }
   const indexing = state.pendingIndexes.has(doc.document_id);
+  const querying = state.pendingQueries.has(doc.document_id);
+  const ready = doc.status === "ready";
+  renderWorkflow(doc, indexing, querying && !indexing);
+  renderIndexControls(doc, indexing, querying);
   $("#detail-title").textContent = doc.filename;
-  $("#download-button").disabled = doc.status !== "ready";
+  $("#download-button").hidden = !ready;
   $("#retry-button").hidden = doc.status !== "failed";
-  paperDocumentButton.hidden = doc.status !== "ready" || !isPaperCase(doc);
-  $("#index-button").disabled =
-    doc.status !== "ready" ||
-    !state.status?.milvus_configured ||
-    !state.status?.embedding_configured ||
-    indexing ||
-    ["uploading", "indexing", "indexed", "unknown"].includes(doc.index_status);
-  $("#index-button").textContent =
-    doc.index_status === "indexed"
-      ? "索引已完成"
-      : indexing || doc.index_status === "indexing"
-        ? "索引处理中"
-        : "提交索引";
-  $("#index-refresh-button").hidden = doc.index_provider !== "milvus";
+  $("#document-outputs").hidden = !ready;
+  $("#document-rag").hidden = !ready;
+  $("#paper-document-button").hidden = !isPaperCase(doc);
+  $("#paper-document-button").disabled = querying;
+  $("#document-query").disabled = querying;
+  $("#run-document-query").disabled = indexing || querying;
+  $("#run-document-query").textContent = querying ? "正在运行…" : "运行检索";
+  const queryError = state.queryErrors.get(doc.document_id);
+  $("#document-query-error").textContent = queryError || "";
+  $("#document-query-error").hidden = !queryError;
   const message = doc.error || doc.index_error;
   $("#detail-message").hidden = !message;
+  $("#detail-message").classList.toggle("error", Boolean(message));
   $("#detail-message").textContent = message || "";
   const previous = state.renderedDocument;
   if (
@@ -269,9 +301,27 @@ function renderDetail() {
     previous.status === doc.status
   ) return;
   state.renderedDocument = doc;
+  if (previous?.document_id !== doc.document_id) {
+    $("#document-query").value = state.queryDrafts.get(doc.document_id) ?? doc.last_query?.result.query ?? "";
+  }
+  const link = $("#published-markdown-link");
+  if (link.dataset.documentId !== doc.document_id) {
+    link.hidden = true;
+    link.removeAttribute("href");
+    $("#published-markdown-expiry").hidden = true;
+  }
+  $("#publication-actions").hidden = !doc.markdown_object;
+  $("#publication-note").hidden = Boolean(doc.markdown_object);
+  $("#publication-note").textContent = doc.storage_backend === "local"
+    ? "当前使用本地文件存储。"
+    : "为已有 MinIO 配置 Markdown 桶可生成文本链接。";
+  $("#parser-details").textContent = [
+    doc.parser.name, doc.parser.target_version, doc.parser.mode?.toUpperCase(), doc.parser.tier,
+  ].filter(Boolean).join(" · ");
   $("#markdown-preview").textContent = doc.markdown || statuses[doc.status];
   if ($("#document-manifest").open)
-    $("#manifest-preview").textContent = JSON.stringify(doc, null, 2);
+    renderManifest(doc);
+  renderDocumentResult(doc.last_query?.result);
   $("#asset-count").textContent = `(${doc.assets.length})`;
   const gallery = $("#asset-gallery");
   gallery.replaceChildren();
@@ -283,7 +333,7 @@ function renderDetail() {
         "privacy-note",
       ),
     );
-  for (const asset of doc.assets) {
+  for (const [index, asset] of doc.assets.entries()) {
     const link = node("a");
     link.href = asset.url;
     link.target = "_blank";
@@ -295,14 +345,20 @@ function renderDetail() {
     image.addEventListener("error", () => {
       link.append(node("span", "图片加载失败，请检查公开域名。"));
     });
-    link.append(image, node("span", `${asset.original_path} ↗`));
+    const label = asset.kind === "table" ? `表格原图 · 第 ${asset.page_number} 页 ↗` : `打开图片 ${index + 1} ↗`;
+    link.append(image, node("span", label));
     gallery.append(link);
   }
 }
+function renderManifest(doc) {
+  const { filename, source_sha256, parser, markdown_object, assets, index_details } = doc;
+  $("#manifest-preview").textContent = JSON.stringify(
+    { filename, source_sha256, parser, markdown_object, assets, index_details }, null, 2,
+  );
+}
 $("#document-manifest").addEventListener("toggle", (event) => {
   const doc = selectedDocument();
-  if (event.target.open && doc)
-    $("#manifest-preview").textContent = JSON.stringify(doc, null, 2);
+  if (event.target.open && doc) renderManifest(doc);
 });
 
 function recordDocument(doc) {
@@ -328,8 +384,10 @@ async function refresh(replace = false) {
     const data = await api("/documents", { signal: request.signal });
     if (state.listRequest !== request || revision !== state.documentRevision) return;
     state.documents = data.items;
-    if (state.selectedId && state.selectedId !== completedExampleId && !selectedDocument())
-      state.selectedId = state.completedExample ? completedExampleId : null;
+    if (!selectedDocument()) {
+      const paper = data.items.find((doc) => isPaperCase(doc) && workflowComplete(doc));
+      state.selectedId = paper?.document_id ?? data.items[0]?.document_id ?? null;
+    }
     errorNote.hidden = true;
     $("#empty-catalog").textContent = "暂无文档";
     renderDocuments();
@@ -338,7 +396,7 @@ async function refresh(replace = false) {
     if (state.listRequest !== request || revision !== state.documentRevision) return;
     if (error.status === 401) {
       state.documents = [];
-      if (state.selectedId !== completedExampleId) state.selectedId = null;
+      state.selectedId = null;
       $("#empty-catalog").textContent = "等待填写访问密钥";
       errorNote.hidden = true;
     } else {
@@ -386,14 +444,29 @@ $("#download-button").addEventListener("click", async () => {
     toast(error.message, true);
   }
 });
-$("#index-button").addEventListener("click", async () => {
+$("#published-markdown-button").addEventListener("click", async () => {
   const doc = selectedDocument();
-  if (!doc || state.pendingIndexes.has(doc.document_id)) return;
-  const datasets = state.status?.dataset_ids || [];
-  const dataset = datasets.includes(doc.dataset_id)
-    ? doc.dataset_id
-    : $("#dataset-select").value || datasets[0];
-  if (!dataset) return toast("请先配置 Milvus 知识库。", true);
+  const button = $("#published-markdown-button");
+  if (!doc?.markdown_object) return;
+  button.disabled = true;
+  try {
+    const result = await api(`/documents/${doc.document_id}/published-markdown`);
+    if (state.selectedId !== doc.document_id) return;
+    const link = $("#published-markdown-link");
+    link.href = result.url;
+    link.dataset.documentId = doc.document_id;
+    link.hidden = false;
+    $("#published-markdown-expiry").textContent = `${result.expires_in / 60} 分钟有效`;
+    $("#published-markdown-expiry").hidden = false;
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+async function indexDocument(doc) {
+  const dataset = doc.dataset_id || $("#document-dataset").value;
+  if (!dataset) throw new Error("请在「连接与配置」准备 Milvus 和向量模型。");
   state.pendingIndexes.add(doc.document_id);
   renderDetail();
   try {
@@ -402,44 +475,61 @@ $("#index-button").addEventListener("click", async () => {
       body: JSON.stringify({ dataset_id: dataset }),
     });
     recordDocument(indexed);
-    if (indexed.index_status === "indexed") toast("Milvus 索引已完成。");
-    else if (indexed.index_error) toast(indexed.index_error, true);
-  } catch (error) {
-    toast(error.message, true);
+    return indexed;
   } finally {
     state.pendingIndexes.delete(doc.document_id);
     renderDetail();
   }
-});
-$("#index-refresh-button").addEventListener("click", async () => {
+}
+$("#index-button").addEventListener("click", async () => {
   const doc = selectedDocument();
   if (!doc) return;
   try {
-    recordDocument(await api(`/documents/${doc.document_id}/index/refresh`, {
-      method: "POST",
-    }));
+    await indexDocument(doc);
   } catch (error) {
+    refresh();
     toast(error.message, true);
   }
 });
-function isPaperCase(doc) {
-  return doc.filename.toLowerCase() === paperCaseButton.dataset.filename;
-}
-
-function selectQueryDocument(doc) {
-  state.queryDocumentId = doc?.document_id ?? null;
-  $("#query-scope").hidden = !doc;
-  $("#query-document").textContent = doc?.filename ?? "";
-  if (doc?.dataset_id) $("#dataset-select").value = doc.dataset_id;
-}
-
-function openPaperCase(doc) {
-  selectQueryDocument(doc);
-  $("#query-input").value = paperCaseButton.dataset.intentQuery;
-  $("#intent-select").value = "auto";
-  view("retrieval");
-  analyzeQuery(false);
-}
+$("#document-query").addEventListener("input", (event) =>
+  state.queryDrafts.set(state.selectedId, event.target.value),
+);
+$("#paper-document-button").addEventListener("click", () => {
+  state.queryDrafts.set(state.selectedId, paperQuery);
+  $("#document-query").value = paperQuery;
+  $("#document-query").focus();
+});
+$("#run-document-query").addEventListener("click", async () => {
+  const doc = selectedDocument();
+  const query = $("#document-query").value.trim();
+  if (!doc) return;
+  const id = doc.document_id;
+  if (!query) {
+    state.queryErrors.set(id, "请输入测试问题。");
+    renderDetail();
+    return;
+  }
+  state.pendingQueries.add(id);
+  state.queryErrors.delete(id);
+  try {
+    const indexed = await indexDocument(doc);
+    const completed = await api(`/documents/${id}/query`, {
+      method: "POST",
+      body: JSON.stringify({ query }),
+    });
+    recordDocument({ ...indexed, last_query: completed, updated_at: completed.finished_at });
+  } catch (error) {
+    state.queryErrors.set(id, error.message);
+    refresh();
+  } finally {
+    state.pendingQueries.delete(id);
+    renderDetail();
+  }
+});
+$("#copy-document-prompt").addEventListener("click", () => {
+  const prompt = selectedDocument()?.last_query?.result.augmented_prompt;
+  if (prompt) copyPrompt(prompt, $("#document-prompt"));
+});
 
 function renderIntentSteps(output, result) {
   const steps = $("#intent-steps").content.cloneNode(true);
@@ -481,43 +571,8 @@ function renderIntent(result) {
   $("#intent-panel").hidden = false;
 }
 
-async function loadCompletedExample() {
-  try {
-    const response = await fetch(`${examplesPath}completed-demo.json`);
-    if (!response.ok) throw new Error("演示记录请求失败");
-    const example = await response.json();
-    const parser = example.mineru;
-    const storage = example.minio;
-    $("#completed-title").textContent = example.title;
-    $("#completed-pdf").href = examplesPath + example.pdf;
-    $("#completed-parser").textContent =
-      `${parser.pages} 页 · ${parser.mode.toUpperCase()} · ${parser.tier} · ${parser.version}`;
-    $("#completed-markdown").textContent = parser.markdown;
-    $("#completed-storage-status").textContent =
-      `${storage.backend} · 上传成功 · 匿名读取 HTTP ${storage.read_status}`;
-    $("#completed-image-link").href = examplesPath + storage.image;
-    $("#completed-image").src = examplesPath + storage.image;
-    $("#completed-bucket").textContent = storage.bucket;
-    $("#completed-object-key").textContent = storage.object_key;
-    renderIntentSteps($("#completed-intent-flow"), example.intent);
-    state.completedExample = example;
-    state.selectedId ??= completedExampleId;
-    renderDocuments();
-    renderDetail();
-  } catch {
-    toast("内置用例加载失败。", true);
-  }
-}
-
-function renderContext(result) {
-  state.context = result;
-  $("#context-preview").textContent = result.context_text;
-  $("#context-json").textContent = JSON.stringify(result, null, 2);
-  $("#response-details").hidden = false;
-  $("#copy-context").disabled = !result.context_text;
-  $("#query-note").textContent = result.missing_information.join(" ");
-  $("#query-note").hidden = !result.missing_information.length;
-  $("#query-results").hidden = result.retrieval_query === null;
+function renderEvidence(container, result) {
+  container.replaceChildren();
   for (const item of result.evidence) {
     const card = node("article", undefined, "evidence-card");
     card.append(
@@ -527,8 +582,34 @@ function renderContext(result) {
       ),
       node("p", item.content),
     );
-    $("#evidence-list").append(card);
+    container.append(card);
   }
+}
+
+function renderDocumentResult(result) {
+  $("#document-query-result").hidden = !result;
+  if (!result) return;
+  renderIntentSteps($("#document-intent-flow"), result.intent_trace);
+  renderEvidence($("#document-evidence"), result);
+  const note = $("#document-query-note");
+  note.textContent = result.missing_information.join(" ") ||
+    (result.retrieval_query === null ? "本次意图跳过检索。" : "");
+  note.hidden = !note.textContent;
+  $("#document-prompt").textContent = result.augmented_prompt;
+}
+
+function renderContext(result) {
+  state.context = result;
+  renderIntent(result.intent_trace);
+  $("#context-preview").textContent = result.augmented_prompt;
+  $("#context-preview").hidden = false;
+  $("#context-json").textContent = JSON.stringify(result, null, 2);
+  $("#response-details").hidden = false;
+  $("#copy-context").disabled = !result.augmented_prompt;
+  $("#query-note").textContent = result.missing_information.join(" ");
+  $("#query-note").hidden = !result.missing_information.length;
+  $("#query-results").hidden = false;
+  renderEvidence($("#evidence-list"), result);
 }
 
 async function analyzeQuery(retrieve) {
@@ -536,13 +617,12 @@ async function analyzeQuery(retrieve) {
   if (!query) return toast("请输入检索问题。", true);
   const intent = $("#intent-select").value;
   const dataset = $("#dataset-select").value;
-  const documentId = state.queryDocumentId;
   const topK = Number($("#top-k").value);
   const intentButton = $("#intent-button");
   const queryButton = $("#query-button");
   const intentNote = $("#intent-note");
   const queryNote = $("#query-note");
-  const controls = [intentButton, queryButton, paperCaseButton, paperDocumentButton];
+  const controls = [intentButton, queryButton];
   for (const control of controls)
     control.disabled = true;
   (retrieve ? queryButton : intentButton).textContent =
@@ -566,16 +646,12 @@ async function analyzeQuery(retrieve) {
     renderIntent(preview);
     if (!retrieve) return;
     errorNote = queryNote;
-    const document = state.documents.find((doc) => doc.document_id === documentId);
-    if (preview.retrieval_query !== null && documentId && document?.index_status !== "indexed")
-      throw new Error("请先为这份论文提交索引。");
     const result = await api("/context", {
       method: "POST",
       body: JSON.stringify({
         query,
         intent,
         dataset_ids: dataset ? [dataset] : [],
-        document_ids: documentId ? [documentId] : [],
         top_k: topK,
       }),
     });
@@ -595,24 +671,18 @@ async function analyzeQuery(retrieve) {
 
 $("#intent-button").addEventListener("click", () => analyzeQuery(false));
 $("#query-button").addEventListener("click", () => analyzeQuery(true));
-$("#clear-query-scope").addEventListener("click", () => selectQueryDocument(null));
-paperCaseButton.addEventListener("click", () =>
-  openPaperCase(state.documents.find((doc) => doc.status === "ready" && isPaperCase(doc))),
-);
-paperDocumentButton.addEventListener("click", () =>
-  openPaperCase(state.documents.find((doc) => doc.document_id === state.selectedId)),
-);
-
-$("#copy-context").addEventListener("click", async () => {
+async function copyPrompt(prompt, preview) {
   try {
-    await navigator.clipboard.writeText(state.context.context_text);
-    toast("上下文已复制。");
+    await navigator.clipboard.writeText(prompt);
+    toast("已复制提示词。");
   } catch {
-    const preview = $("#context-preview");
-    preview.hidden = false;
     preview.focus();
-    toast("请从上下文原文手动复制。", true);
+    toast("请选中提示词后复制。", true);
   }
+}
+$("#copy-context").addEventListener("click", () => {
+  if (state.context?.augmented_prompt)
+    copyPrompt(state.context.augmented_prompt, $("#context-preview"));
 });
 
 function showMineruExample(output, result) {
@@ -685,30 +755,160 @@ const serviceExamples = [
     id: "mineru",
     name: "MinerU",
     input: ["示例 PDF ↗", examplesPath + "sample-report.pdf"],
+    summary: (cfg) => cfg.mineru_mode === "cli" ? `CLI · ${cfg.mineru_tier}` : cfg.mineru_base_url,
+    fields: [
+      ["mineru_mode", "连接方式", ["http", "cli"]],
+      ["mineru_base_url", "file-parse-server 地址"],
+      ["mineru_tier", "解析档位", ["flash", "basic", "standard", "advanced"]],
+      ["mineru_api_key", "访问密钥", "password"],
+    ],
     render: showMineruExample,
   },
   {
     id: "minio",
     name: "MinIO",
     input: ["示例 PNG ↗", examplesPath + "sample-chart.png"],
+    summary: (cfg) => cfg.storage_backend === "minio" ? cfg.minio_endpoint : "文档使用本地存储",
+    fields: [
+      ["storage_backend", "文档存储", ["minio", "local"]],
+      ["minio_endpoint", "S3 地址（主机:端口）"],
+      ["minio_secure", "S3 协议", [false, true]],
+      ["minio_access_key", "Access Key", "password"],
+      ["minio_secret_key", "Secret Key", "password"],
+      ["minio_bucket", "图片桶"],
+      ["minio_public_base_url", "浏览器图片桶 URL"],
+      ["minio_markdown_bucket", "私有 Markdown 桶"],
+      ["minio_region", "S3 区域"],
+    ],
     render: showMinioExample,
   },
   {
     id: "milvus",
     name: "Milvus",
+    summary: (cfg) => cfg.milvus_uri,
+    fields: [
+      ["milvus_uri", "服务地址"],
+      ["milvus_token", "访问令牌", "password"],
+      ["milvus_collection", "集合", "text", true],
+      ["milvus_dataset_ids", "知识库 ID（逗号分隔）", "text", true],
+    ],
     render: showMilvusExample,
   },
   {
     id: "embeddings",
     name: "向量模型",
+    summary: (cfg) => `${cfg.embedding_model || "待设置模型"} · ${cfg.embedding_base_url}`,
+    fields: [
+      ["embedding_base_url", "OpenAI 兼容地址（含 /v1）"],
+      ["embedding_model", "模型名称"],
+      ["embedding_dimension", "向量维度", "number"],
+      ["embedding_api_key", "访问密钥", "password"],
+    ],
     render: showEmbeddingExample,
   },
 ];
 
+const serviceCards = new Map();
+let connections;
+let savingServices = false;
+
+function connectionNotice(message, error = false) {
+  const note = $("#connection-notice");
+  note.textContent = message;
+  note.className = `notice${error ? " error" : ""}`;
+  note.hidden = !message;
+}
+
+function syncServiceButtons() {
+  const testing = [...serviceCards.values()].some((card) => card.testing);
+  $("#run-all-examples").disabled = savingServices || testing;
+  $("#prepare-local-services").disabled = savingServices || testing;
+  for (const card of serviceCards.values()) {
+    card.save.disabled = savingServices || testing;
+    card.button.disabled = savingServices || card.testing;
+  }
+}
+
+function configureCard(service, fields, mode, settings) {
+  const managed = mode.value === "managed";
+  for (const [name, label, type, local] of service.fields) {
+    const field = fields.get(name);
+    field.parentElement.hidden = managed && !local;
+    field.disabled = managed && !local;
+    if (settings) {
+      const values = managed ? settings.effective : settings.options;
+      field.value = type === "password" ? "" : values[name] ?? "";
+    }
+  }
+}
+
+async function saveServices(changes) {
+  savingServices = true;
+  syncServiceButtons();
+  try {
+    connections = await api("/services", { method: "PUT", body: JSON.stringify(changes) });
+    for (const card of serviceCards.values()) {
+      card.output.hidden = true;
+      card.errorNote.hidden = true;
+      card.badge.textContent = "未测试";
+      card.badge.className = "badge";
+    }
+    renderServiceConfiguration();
+    await loadStatus();
+    connectionNotice("服务配置已保存。");
+    return true;
+  } catch (error) {
+    connectionNotice(error.message, true);
+    return false;
+  } finally {
+    savingServices = false;
+    syncServiceButtons();
+  }
+}
+
+function renderServiceConfiguration() {
+  $("#prepare-local-services").hidden = !connections?.editable;
+  for (const { service, config, details, mode, fields } of serviceCards.values()) {
+    details.hidden = !connections?.editable;
+    if (!connections) {
+      config.textContent = "";
+      continue;
+    }
+    const managed = connections.effective.managed.includes(service.id);
+    mode.value = managed ? "managed" : "external";
+    config.textContent =
+      `${managed ? "本机托管" : "已有配置"} · ${service.summary(connections.effective)}`;
+    configureCard(service, fields, mode, connections);
+  }
+}
+
+async function loadServiceConfiguration() {
+  try {
+    connections = await api("/services", { signal: AbortSignal.timeout(10000) });
+    connectionNotice("");
+  } catch (error) {
+    connections = undefined;
+    connectionNotice(error.message, true);
+  }
+  renderServiceConfiguration();
+}
+
+async function refreshServiceProgress() {
+  try {
+    const { services } = await api("/services", { signal: AbortSignal.timeout(5000) });
+    for (const [id, card] of serviceCards) {
+      if (card.testing && services[id]?.status === "working") {
+        card.badge.textContent = services[id].detail;
+      }
+    }
+  } catch {
+    // The test request reports errors separately.
+  }
+}
+
 function buildServiceCards() {
   const list = $("#service-list");
   const runAll = $("#run-all-examples");
-  const buttons = [];
   for (const service of serviceExamples) {
     const card = node("article", undefined, "card service-card");
     card.dataset.service = service.id;
@@ -719,10 +919,9 @@ function buildServiceCards() {
     const config = node("p", "", "service-config");
     config.id = `service-${service.id}-config`;
     const actions = node("div", undefined, "service-actions");
-    const button = node("button", "运行示例", "button secondary");
+    const button = node("button", "连接测试", "button secondary");
     button.type = "button";
     button.setAttribute("aria-label", `运行 ${service.name} 示例`);
-    buttons.push(button);
     actions.append(button);
     if (service.input) {
       const link = node("a", service.input[0], "text-link");
@@ -736,20 +935,69 @@ function buildServiceCards() {
     const errorNote = node("p", "", "notice error");
     errorNote.hidden = true;
     errorNote.setAttribute("role", "alert");
-    card.append(
-      heading,
-      config,
-      actions,
-      errorNote,
-      output,
-    );
+    const details = node("details", undefined, "service-settings");
+    details.hidden = true;
+    details.append(node("summary", "配置"));
+    const form = node("form", undefined, "service-form");
+    const modeLabel = node("label", "服务来源");
+    const mode = node("select");
+    mode.add(new Option("本机托管", "managed"));
+    mode.add(new Option("已有服务", "external"));
+    modeLabel.append(mode);
+    form.append(modeLabel);
+    const fields = new Map();
+    for (const [name, title, type = "text"] of service.fields) {
+      const label = node("label", title);
+      const field = node(Array.isArray(type) ? "select" : "input");
+      if (Array.isArray(type)) {
+        for (const value of type) {
+          field.add(new Option(typeof value === "boolean" ? (value ? "HTTPS" : "HTTP") : value, value));
+        }
+      } else {
+        field.type = type;
+        if (type === "password") {
+          field.placeholder = "留空保留已保存值";
+          field.autocomplete = "new-password";
+        }
+        if (type === "number") {
+          field.min = 2;
+          field.max = 32768;
+          field.required = true;
+        }
+      }
+      fields.set(name, field);
+      label.append(field);
+      form.append(label);
+    }
+    const save = node("button", "保存配置", "button secondary");
+    save.type = "submit";
+    form.append(save);
+    details.append(form);
+    card.append(heading, config, actions, errorNote, details, output);
     list.append(card);
+    const controls = { service, config, button, badge, errorNote, save, output, details, fields, mode, testing: false };
+    serviceCards.set(service.id, controls);
+    mode.addEventListener("change", () => configureCard(service, fields, mode, connections));
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (savingServices || !connections?.editable) return;
+      const managed = new Set(connections.effective.managed);
+      if (mode.value === "managed") managed.add(service.id);
+      else managed.delete(service.id);
+      const changes = { managed: [...managed] };
+      for (const [name, field] of fields) {
+        if (field.disabled || (field.type === "password" && !field.value)) continue;
+        changes[name] = field.type === "number" ? Number(field.value) :
+          name === "minio_secure" ? field.value === "true" : field.value.trim();
+      }
+      saveServices(changes);
+    });
 
     button.addEventListener("click", async () => {
-      button.disabled = true;
-      runAll.disabled = true;
+      controls.testing = true;
+      syncServiceButtons();
       badge.className = "badge parsing";
-      badge.textContent = "运行中";
+      badge.textContent = "正在准备";
       errorNote.hidden = true;
       output.hidden = true;
       output.replaceChildren();
@@ -766,13 +1014,19 @@ function buildServiceCards() {
         errorNote.textContent = error.message;
         errorNote.hidden = false;
       } finally {
-        button.disabled = false;
-        runAll.disabled = buttons.some((item) => item.disabled);
+        controls.testing = false;
+        syncServiceButtons();
       }
     });
   }
   runAll.addEventListener("click", () => {
-    for (const button of buttons) button.click();
+    for (const { button } of serviceCards.values()) button.click();
+  });
+  $("#prepare-local-services").addEventListener("click", async () => {
+    if (await saveServices({ managed: serviceExamples.map(({ id }) => id) })) {
+      connectionNotice("首次准备会下载组件和模型。");
+      runAll.click();
+    }
   });
 }
 
@@ -789,18 +1043,6 @@ async function loadStatus() {
     select.replaceChildren(new Option("全部", ""));
     for (const id of status.dataset_ids) select.add(new Option(id, id));
     select.value = status.dataset_ids.includes(lastDataset) ? lastDataset : "";
-    $("#service-mineru-config").textContent =
-      status.mineru_configured
-        ? `${status.mineru_mode.toUpperCase()} · ${status.mineru_target_version}`
-        : "请配置 MPR_MINERU_COMMAND";
-    $("#service-minio-config").textContent =
-      status.storage_backend === "minio" ? "" : "文档图片存于本地";
-    $("#service-milvus-config").textContent =
-      status.milvus_configured
-        ? status.dataset_ids.join("、")
-        : "文档检索待配置知识库";
-    $("#service-embeddings-config").textContent =
-      status.embedding_configured ? "" : "请配置 MPR_EMBEDDING_MODEL";
     renderDetail();
   } catch (error) {
     if (key !== apiKey) return;
@@ -831,9 +1073,11 @@ $("#save-key").addEventListener("click", async () => {
     state.documents = [];
     state.renderedDocument = null;
     state.status = null;
-    state.selectedId = state.completedExample ? completedExampleId : null;
+    state.selectedId = null;
     state.context = null;
-    selectQueryDocument(null);
+    state.queryDrafts.clear();
+    state.queryErrors.clear();
+    $("#document-query-result").hidden = true;
     $("#query-results").hidden = true;
     $("#copy-context").disabled = true;
     for (const id of ["#evidence-list", "#context-preview", "#context-json",
@@ -849,19 +1093,20 @@ $("#save-key").addEventListener("click", async () => {
     // The current page already holds the key.
   }
   try {
-    await Promise.all([loadStatus(), refresh(true)]);
+    await Promise.all([loadStatus(), loadServiceConfiguration(), refresh(true)]);
   } finally {
     button.disabled = false;
   }
 });
 async function start() {
   buildServiceCards();
-  await Promise.all([loadCompletedExample(), loadStatus(), refresh()]);
+  await Promise.all([loadStatus(), loadServiceConfiguration(), refresh()]);
 }
 start();
 setInterval(() => {
+  if (document.hidden) return;
+  if ([...serviceCards.values()].some((card) => card.testing)) refreshServiceProgress();
   if (
-    !document.hidden &&
     state.documents.some((d) =>
       ["queued", "parsing", "publishing"].includes(d.status),
     )

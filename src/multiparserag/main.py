@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import uvicorn
@@ -22,6 +23,7 @@ from .examples import embed_sample, parse_sample, publish_sample
 from .intent import analyze_intent
 from .models import (
     Asset,
+    CompletedQuery,
     ContextRequest,
     ContextResponse,
     Document,
@@ -31,11 +33,13 @@ from .models import (
     IntentTrace,
     MilvusExample,
     MinerUExample,
+    PublishedLink,
     ServiceError,
     StrictModel,
 )
-from .pipeline import Pipeline
 from .repository import Repository
+from .runtime import Runtime
+from .service_config import LOOPBACK, MINERU_VERSION, ServiceConfiguration, ServiceOptions
 
 
 class LinkIndexRequest(IndexRequest):
@@ -49,7 +53,7 @@ class DocumentSummary(StrictModel):
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     repository = Repository(settings.data_dir)
-    pipeline = Pipeline(settings, repository)
+    runtime = Runtime(settings, repository)
     public = settings.data_dir / "public"
     public.mkdir(parents=True, exist_ok=True)
 
@@ -61,13 +65,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 app.state.executor = executor
                 for document in repository.list():
                     if document.status == "queued":
-                        executor.submit(pipeline.convert, document.document_id)
+                        executor.submit(runtime.convert, document.document_id)
                 yield
         finally:
-            pipeline.vectors.close()
+            runtime.pipeline.vectors.close()
 
     app = FastAPI(title="MultiParseRAG", version=__version__, lifespan=lifespan)
-    app.state.pipeline = pipeline
+    app.state.pipeline = runtime.pipeline
     app.state.repository = repository
     app.state.settings = settings
 
@@ -83,6 +87,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     auth = [Depends(authorize)]
 
+    def configuration_editable(request: Request) -> bool:
+        origin = request.headers.get("Origin")
+        return (
+            runtime.editable
+            and request.client is not None
+            and request.client.host in LOOPBACK
+            and request.url.hostname in LOOPBACK
+            and request.headers.get("Sec-Fetch-Site") != "cross-site"
+            and (origin is None or urlsplit(origin).netloc == request.url.netloc)
+        )
+
     def get_document(document_id: UUID) -> Document:
         doc = repository.get(str(document_id))
         if doc is None:
@@ -95,36 +110,67 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/status", dependencies=auth)
     def status():
+        current = runtime.pipeline.settings
         return {
             "version": __version__,
-            "storage_backend": settings.storage_backend,
-            "mineru_mode": settings.mineru_mode,
-            "mineru_target_version": "4.1.7",
-            "mineru_configured": settings.mineru_mode == "http"
-            or bool(shutil.which(settings.mineru_command)),
-            "milvus_configured": bool(settings.dataset_ids),
-            "embedding_configured": bool(settings.embedding_model),
-            "dataset_ids": settings.dataset_ids,
+            "storage_backend": current.storage_backend,
+            "mineru_mode": current.mineru_mode,
+            "mineru_target_version": MINERU_VERSION,
+            "mineru_configured": current.mineru_mode == "http"
+            or bool(shutil.which(current.mineru_command)),
+            "milvus_configured": bool(current.dataset_ids),
+            "embedding_configured": bool(current.embedding_model),
+            "dataset_ids": current.dataset_ids,
             "max_upload_mb": settings.max_upload_mb,
             "connectivity_verified": False,
         }
 
+    @app.get("/api/v1/services", response_model=ServiceConfiguration, dependencies=auth)
+    def service_configuration(request: Request):
+        return runtime.configuration(configuration_editable(request))
+
+    @app.put("/api/v1/services", response_model=ServiceConfiguration, dependencies=auth)
+    def save_service_configuration(request: Request, body: ServiceOptions):
+        if not configuration_editable(request):
+            raise HTTPException(403, "请从本机工作台编辑服务配置。")
+        runtime.configure(body)
+        app.state.pipeline = runtime.pipeline
+        return runtime.configuration(True)
+
+    def test_service(name, perform):
+        with runtime.operation() as pipeline:
+            services = pipeline.services
+            services.report(name, "working", "正在准备服务")
+            try:
+                services.ensure(name)
+                services.report(name, "working", "正在运行连接测试")
+                result = perform(pipeline)
+            except ServiceError as exc:
+                services.report(name, "failed", exc.message)
+                raise
+            services.report(name, "ready", "连接测试通过")
+            return result
+
     @app.post("/api/v1/examples/mineru", response_model=MinerUExample, dependencies=auth)
     async def mineru_example(request: Request):
-        task = request.app.state.executor.submit(parse_sample, pipeline.parser)
+        task = request.app.state.executor.submit(
+            test_service, "mineru", lambda pipeline: parse_sample(pipeline.parser)
+        )
         return await asyncio.wrap_future(task)
 
     @app.post("/api/v1/examples/minio", response_model=Asset, dependencies=auth)
     def minio_example():
-        return publish_sample(pipeline.storage)
+        return test_service("minio", lambda pipeline: publish_sample(pipeline.storage))
 
     @app.post("/api/v1/examples/milvus", response_model=MilvusExample, dependencies=auth)
     def milvus_example():
-        return pipeline.vectors.run_example()
+        return test_service("milvus", lambda pipeline: pipeline.vectors.run_example())
 
     @app.post("/api/v1/examples/embeddings", response_model=EmbeddingExample, dependencies=auth)
     def embedding_example():
-        return embed_sample(pipeline.vectors.embeddings)
+        return test_service(
+            "embeddings", lambda pipeline: embed_sample(pipeline.vectors.embeddings)
+        )
 
     @app.post("/api/v1/documents", status_code=202, response_model=Document, dependencies=auth)
     async def ingest(
@@ -142,7 +188,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not name.lower().endswith(".pdf") or len(name) > 255:
             raise HTTPException(415, "v0.0.1 接收 PDF 文件。")
         document_id = str(uuid4())
-        work = pipeline.directory(document_id)
+        work = runtime.pipeline.directory(document_id)
         work.mkdir(parents=True)
         digest = hashlib.sha256()
         size = 0
@@ -172,7 +218,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise
         finally:
             await file.close()
-        request.app.state.executor.submit(pipeline.convert, document_id)
+        request.app.state.executor.submit(runtime.convert, document_id)
         return document
 
     @app.get("/api/v1/documents", response_model=DocumentSummary, dependencies=auth)
@@ -190,10 +236,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if doc.status != "ready":
             raise HTTPException(409, "Markdown 尚未生成。")
         return FileResponse(
-            pipeline.directory(str(document_id)) / "document.md",
+            runtime.pipeline.directory(str(document_id)) / "document.md",
             media_type="text/markdown",
             filename=f"{Path(doc.filename).stem}.md",
         )
+
+    @app.get(
+        "/api/v1/documents/{document_id}/published-markdown",
+        response_model=PublishedLink,
+        dependencies=auth,
+    )
+    def published_markdown(document_id: UUID):
+        doc = get_document(document_id)
+        if not doc.markdown_object:
+            raise HTTPException(404, "该文档尚未将 Markdown 发布到 MinIO。")
+        with runtime.operation() as pipeline:
+            pipeline.services.ensure("minio")
+            return pipeline.storage.markdown_link(doc.markdown_object)
 
     @app.post("/api/v1/documents/{document_id}/retry", response_model=Document, dependencies=auth)
     def retry(document_id: UUID, request: Request):
@@ -202,20 +261,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if doc.status != "failed":
                 raise HTTPException(409, "仅失败任务可以重试。")
             doc = repository.update(str(document_id), status="queued", error=None)
-        request.app.state.executor.submit(pipeline.convert, str(document_id))
+        request.app.state.executor.submit(runtime.convert, str(document_id))
         return doc
 
     @app.post("/api/v1/documents/{document_id}/index", response_model=Document, dependencies=auth)
     def index(document_id: UUID, body: IndexRequest):
         get_document(document_id)
-        return pipeline.index(str(document_id), body.dataset_id)
+        with runtime.operation() as pipeline:
+            return pipeline.index(str(document_id), body.dataset_id)
 
     @app.post(
         "/api/v1/documents/{document_id}/index/refresh", response_model=Document, dependencies=auth
     )
     def refresh_index(document_id: UUID):
         get_document(document_id)
-        return pipeline.refresh_index(str(document_id))
+        with runtime.operation() as pipeline:
+            return pipeline.refresh_index(str(document_id))
 
     @app.post(
         "/api/v1/documents/{document_id}/index/link",
@@ -231,9 +292,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def inspect_intent(body: IntentRequest):
         return analyze_intent(body)
 
+    @app.post(
+        "/api/v1/documents/{document_id}/query", response_model=CompletedQuery, dependencies=auth
+    )
+    def query_document(document_id: UUID, body: IntentRequest):
+        get_document(document_id)
+        with runtime.operation() as pipeline:
+            return pipeline.query_document(str(document_id), body)
+
     @app.post("/api/v1/context", response_model=ContextResponse, dependencies=auth)
     def context(body: ContextRequest):
-        return pipeline.context(body)
+        with runtime.operation() as pipeline:
+            return pipeline.context(body)
 
     static = Path(__file__).parent / "static"
     app.mount("/static", StaticFiles(directory=static), name="static")

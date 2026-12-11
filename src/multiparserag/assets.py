@@ -1,5 +1,6 @@
-"""Rewrite MinerU-generated Markdown and HTML image destinations, retaining source text."""
+"""Publish MinerU figures and table crops. Retain the original Markdown text."""
 
+import json
 import re
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -15,6 +16,32 @@ REFERENCE = re.compile(r"(^ {0,3}\[[^\]\n]+\]:\s*)(<[^>]+>|\S+)", re.MULTILINE)
 HTML_IMAGE = re.compile(r"(<img\b[^>]*?\bsrc\s*=\s*[\"\'])([^\"\']+)([\"\'])", re.I)
 
 
+def table_crops(markdown_path: Path) -> dict[str, int]:
+    structured = markdown_path.with_name("structured_content.json")
+    if not structured.is_file():
+        return {}
+    try:
+        data = json.loads(structured.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeError):
+        return {}
+    if not isinstance(data, dict) or not isinstance(data.get("pages"), list):
+        return {}
+    tables = {}
+    for page in data["pages"]:
+        if not isinstance(page, dict):
+            continue
+        index, blocks = page.get("page_idx"), page.get("blocks")
+        if type(index) is not int or index < 0 or not isinstance(blocks, list):
+            continue
+        for block in blocks:
+            if not isinstance(block, dict) or block.get("type") != "table":
+                continue
+            source = block.get("image_source")
+            if isinstance(source, str) and source:
+                tables[source] = index + 1
+    return tables
+
+
 def publish_images(
     markdown_path: Path,
     raw_root: Path,
@@ -28,16 +55,23 @@ def publish_images(
             if token.type == "image":
                 sources.add(token.attrGet("src"))
     sources.update(match.group(2) for match in HTML_IMAGE.finditer(markdown))
+    tables = table_crops(markdown_path)
     replacements = {}
     assets = []
-    for source in sorted(sources):
+    for source in sorted(sources | tables.keys()):
         parsed = urlsplit(source)
         if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment:
+            if source not in sources:
+                continue
             raise ServiceError("MinerU 图片必须来自当前结果包内的相对路径。")
         path = (markdown_path.parent / unquote(parsed.path)).resolve()
         if not path.is_relative_to(raw_root.resolve()) or not path.is_file():
+            if source not in sources:
+                continue
             raise ServiceError("解析结果引用了缺失图片或结果目录之外的路径。")
         asset = storage.publish(document_id, path, source)
+        if source in tables:
+            asset = asset.model_copy(update={"kind": "table", "page_number": tables[source]})
         assets.append(asset)
         replacements[source] = asset.url
 

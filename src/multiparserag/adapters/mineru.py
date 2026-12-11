@@ -1,5 +1,6 @@
 """MinerU 4.1.7 CLI / file-parse-server integration. No models in the API process."""
 
+import os
 import shutil
 import stat
 import subprocess
@@ -65,8 +66,10 @@ class MinerU:
     def _cli(self, source: Path, archive: Path):
         binary = shutil.which(self.settings.mineru_command)
         if not binary:
-            raise ServiceError("找不到 mineru-kit。请安装 MinerU 4.1.7 或配置远程解析服务。", 503)
+            raise ServiceError("找不到 mineru-kit。请在「连接与配置」准备本机 MinerU。", 503)
         temporary = archive.with_name("result.pending.zip")
+        temporary.unlink(missing_ok=True)
+        env = {**os.environ, "MINERU_TELEMETRY_DISABLED": "1"}
         try:
             # Argument list avoids shell interpolation; filename is a server-generated source.pdf.
             subprocess.run(
@@ -87,10 +90,11 @@ class MinerU:
                 timeout=self.settings.parse_timeout_seconds,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                env=env,
             )
         except subprocess.TimeoutExpired as exc:
             raise ServiceError("MinerU 解析超时，请缩小文档或提高超时设置。", 504) from exc
-        except subprocess.CalledProcessError as exc:
+        except (OSError, subprocess.CalledProcessError) as exc:
             raise ServiceError("MinerU 命令执行失败，请检查推理环境与模型安装。") from exc
         if not temporary.is_file() or temporary.stat().st_size > MAX_ARCHIVE_BYTES:
             raise ServiceError("MinerU 输出缺失或超过 128 MiB。")
@@ -138,6 +142,12 @@ class MinerU:
                     if status in {"failed", "canceled", "submission_unknown"}:
                         raise ServiceError(f"MinerU 任务状态：{status}。请求 ID：{request_id}")
                     time.sleep(2)
+        except httpx.ConnectError as exc:
+            raise ServiceError(
+                f"MinerU 无法连接到 {base}。请在「连接与配置」准备本机 MinerU，"
+                "或填写 file-parse-server 地址。",
+                503,
+            ) from exc
         except (httpx.HTTPError, ValueError) as exc:
             raise ServiceError(
                 "MinerU 服务请求失败；请检查连接，重试将沿用原请求 ID。", 503

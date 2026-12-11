@@ -33,12 +33,6 @@
       </div>
       <section class="page-view" id="view-documents">
         <div class="page-heading"><h1>文档工作台</h1></div>
-        <dl class="stats">
-          <div><dt>已上传</dt><dd id="stat-total">0</dd></div>
-          <div><dt>已解析</dt><dd id="stat-ready">0</dd></div>
-          <div><dt>图片</dt><dd id="stat-assets">0</dd></div>
-          <div><dt>已索引</dt><dd id="stat-indexed">0</dd></div>
-        </dl>
         <div class="workspace-grid">
           <aside class="workspace-rail" aria-label="文档任务与上传">
             <section class="card documents-card" aria-labelledby="document-list-title">
@@ -65,72 +59,89 @@
                 <textarea id="metadata-input" rows="3" spellcheck="false">{}</textarea>
               </details>
               <button class="button primary full" id="upload-button" disabled>上传并解析</button>
-              <p class="privacy-note">提取的图片可通过链接公开访问。</p>
+              <p class="privacy-note">提取的图片可通过链接访问。</p>
             </section>
           </aside>
           <div class="workspace-detail" id="task-detail">
-            <p class="card empty-detail" id="empty-detail">选择文档查看详情</p>
-            <section class="card detail-card" id="completed-example" aria-labelledby="completed-title" hidden>
-              <div class="card-title">
-                <div>
-                  <h2 id="completed-title"></h2>
-                  <p class="example-caption">已保存的演示记录</p>
-                </div>
-                <a class="button secondary" id="completed-pdf" target="_blank" rel="noopener">输入 PDF ↗</a>
+            <section class="card empty-detail" id="empty-detail">
+              <h2>PyTorch 论文用例</h2>
+              <p>上传 NeurIPS 2019 原论文，解析后使用测试问题检索表 1。</p>
+              <div class="detail-actions">
+                <a class="button secondary" id="paper-source"
+                  href="https://proceedings.neurips.cc/paper_files/paper/2019/file/bdbca288fee7f92f2bfa9f7012727740-Paper.pdf"
+                  target="_blank" rel="noopener noreferrer">下载原论文 ↗</a>
+                <button class="button primary" id="choose-paper">选择 PDF</button>
+                <button class="button secondary" data-view="settings">服务配置</button>
               </div>
-              <div class="completed-grid">
-                <section class="completed-stage" aria-labelledby="completed-mineru">
-                  <h3 id="completed-mineru">MinerU</h3>
-                  <p class="example-caption" id="completed-parser"></p>
-                  <pre class="code-panel" id="completed-markdown"></pre>
-                </section>
-                <section class="completed-stage" aria-labelledby="completed-minio">
-                  <h3 id="completed-minio">MinIO</h3>
-                  <p class="example-caption" id="completed-storage-status"></p>
-                  <a class="completed-image text-link" id="completed-image-link" target="_blank" rel="noopener">
-                    <img id="completed-image" alt="PyTorch 与 TensorFlow 的示例吞吐量图表" />
-                    <span>打开样例图片 ↗</span>
-                  </a>
-                  <details>
-                    <summary>对象信息</summary>
-                    <dl class="completed-object">
-                      <dt>存储桶</dt><dd id="completed-bucket"></dd>
-                      <dt>对象键</dt><dd id="completed-object-key"></dd>
-                    </dl>
-                  </details>
-                </section>
-              </div>
-              <section class="completed-intent" aria-labelledby="completed-intent">
-                <h3 id="completed-intent">User Intent</h3>
-                <ol id="completed-intent-flow" class="intent-flow"></ol>
-              </section>
             </section>
             <section class="card detail-card" id="document-detail" hidden>
               <div class="card-title">
                 <h2 id="detail-title"></h2>
                 <div class="detail-actions">
-                  <button class="button secondary" id="paper-document-button" hidden>测试论文查询</button>
-                  <button class="button secondary" id="retry-button" hidden>重试解析</button>
+                  <button class="button secondary" id="retry-button" hidden>重试任务</button>
                   <button class="button secondary" id="download-button">下载 Markdown</button>
-                  <button class="button primary" id="index-button">提交索引</button>
-                  <button class="button secondary" id="index-refresh-button" hidden>检查索引</button>
                 </div>
               </div>
+              <ol class="workflow-progress" id="workflow-progress" aria-label="文档处理进度">
+                <li><strong>PDF 上传</strong><span></span></li>
+                <li><strong>MinerU 解析</strong><span></span></li>
+                <li><strong>MinIO 发布</strong><span></span></li>
+                <li><strong>Milvus 索引</strong><span></span></li>
+                <li><strong>意图与证据</strong><span></span></li>
+              </ol>
               <div id="detail-message" class="notice" hidden></div>
-              <div class="detail-grid">
+              <div class="detail-grid" id="document-outputs" hidden>
                 <div>
-                  <h3 class="field-title">Markdown</h3>
+                  <h3 class="field-title">MinerU Markdown</h3>
+                  <p class="example-caption" id="parser-details"></p>
                   <pre id="markdown-preview" class="code-panel"></pre>
                 </div>
                 <div>
-                  <h3 class="field-title">图片 <span id="asset-count"></span></h3>
+                  <h3 class="field-title">发布的对象</h3>
+                  <div class="publication-actions" id="publication-actions" hidden>
+                    <button id="published-markdown-button" class="button secondary">生成 Markdown 链接</button>
+                    <a id="published-markdown-link" class="text-link" target="_blank" rel="noopener noreferrer" hidden>打开 MinIO Markdown ↗</a>
+                    <small id="published-markdown-expiry" hidden></small>
+                  </div>
+                  <p class="example-caption" id="publication-note" hidden></p>
+                  <h4 class="asset-heading">图片 <span id="asset-count"></span></h4>
                   <div id="asset-gallery" class="asset-gallery"></div>
                   <details class="metadata" id="document-manifest">
-                    <summary>解析记录 JSON</summary>
+                    <summary>文件和对象信息</summary>
                     <pre id="manifest-preview" class="code-panel"></pre>
                   </details>
                 </div>
               </div>
+              <section class="workflow-section" id="document-rag" hidden>
+                <div class="card-title">
+                  <h3>检索与提示词</h3>
+                  <button id="paper-document-button" class="button secondary" hidden>填入论文测试问题</button>
+                </div>
+                <div class="index-controls">
+                  <label for="document-dataset">知识库</label>
+                  <select id="document-dataset"></select>
+                  <button class="button secondary" id="index-button">建立索引</button>
+                  <span id="index-details" class="example-caption"></span>
+                </div>
+                <label class="field-title" for="document-query">测试问题</label>
+                <textarea id="document-query" rows="3" maxlength="4000"></textarea>
+                <div class="query-actions">
+                  <button class="button primary" id="run-document-query">运行检索</button>
+                </div>
+                <p id="document-query-error" class="notice error" role="status" hidden></p>
+                <div id="document-query-result" hidden>
+                  <h3>User Intent</h3>
+                  <ol id="document-intent-flow" class="intent-flow"></ol>
+                  <h3>Milvus 证据</h3>
+                  <p id="document-query-note" class="notice" hidden></p>
+                  <div id="document-evidence"></div>
+                  <div class="card-title">
+                    <h3>注入证据后的提示词</h3>
+                    <button class="button secondary" id="copy-document-prompt">复制</button>
+                  </div>
+                  <pre id="document-prompt" class="code-panel" tabindex="0"></pre>
+                </div>
+              </section>
             </section>
           </div>
         </div>
@@ -139,18 +150,10 @@
       <section class="page-view" id="view-retrieval" hidden>
         <div class="page-heading">
           <h1>检索实验室</h1>
-          <button class="button secondary" id="paper-case-button"
-            data-filename="pytorch_neurips19.pdf"
-            data-intent-query="请帮我对比一下：PyTorch 与 TensorFlow 在论文表 1 中的 ResNet-50 和 MobileNet 训练吞吐量。"
-          >PyTorch 论文用例</button>
         </div>
         <div class="card query-card">
           <label class="field-title" for="query-input">问题</label>
           <textarea id="query-input" rows="3" maxlength="4000"></textarea>
-          <div class="query-scope" id="query-scope" hidden>
-            <span id="query-document"></span>
-            <button type="button" id="clear-query-scope" aria-label="移除文档筛选">×</button>
-          </div>
           <div class="query-options">
             <label>知识库
               <select id="dataset-select"><option value="">全部</option></select>
@@ -185,11 +188,11 @@
         <section class="card results-card" id="query-results" hidden>
           <div class="card-title">
             <h2>检索结果</h2>
-            <button class="button secondary" id="copy-context" disabled>复制上下文</button>
+            <button class="button secondary" id="copy-context" disabled>复制提示词</button>
           </div>
           <p id="query-note" class="notice" aria-live="polite" hidden></p>
           <div id="evidence-list"></div>
-          <pre id="context-preview" class="code-panel" aria-label="上下文原文" tabindex="0" hidden></pre>
+          <pre id="context-preview" class="code-panel" aria-label="注入证据后的提示词" tabindex="0" hidden></pre>
           <details id="response-details" hidden>
             <summary>响应 JSON</summary>
             <pre id="context-json" class="code-panel"></pre>
@@ -200,8 +203,12 @@
       <section class="page-view" id="view-settings" hidden>
         <div class="page-heading">
           <h1 id="connections-heading">连接与配置</h1>
-          <button class="button primary" id="run-all-examples">运行全部示例</button>
+          <div class="detail-actions">
+            <button class="button secondary" id="run-all-examples">测试全部服务</button>
+            <button class="button primary" id="prepare-local-services" hidden>准备本机服务</button>
+          </div>
         </div>
+        <p class="notice" id="connection-notice" role="status" hidden></p>
         <details class="card settings-card" id="auth-settings">
           <summary>访问密钥</summary>
           <div class="token-row">

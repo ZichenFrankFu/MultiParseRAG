@@ -1,38 +1,24 @@
 from functools import partial
-from hashlib import sha256
 from pathlib import Path
 from threading import current_thread
 from unittest.mock import Mock
 
 import httpx
 from fastapi.testclient import TestClient
+from grpc import RpcError
 from pydantic import SecretStr
 from pymilvus.exceptions import MilvusException
 
 from multiparserag.adapters import storage
-from multiparserag.intent import analyze_intent
 from multiparserag.main import create_app
-from multiparserag.models import IntentRequest
 
 
-def test_completed_demo_is_packaged_and_independent_of_the_document_catalog(settings):
+def test_paper_entry_uses_the_official_pdf_and_an_empty_catalog_stays_empty(settings):
     settings.api_key = SecretStr("workbench-key")
     with TestClient(create_app(settings)) as client:
-        prefix = "/static/examples/"
-        response = client.get(f"{prefix}completed-demo.json")
-        assert response.status_code == 200
-        example = response.json()
-        pdf = client.get(f"{prefix}{example['pdf']}")
-        assert pdf.content.startswith(b"%PDF-")
-        assert "ResNet-50" in example["mineru"]["markdown"]
-        assert "MobileNet" in example["mineru"]["markdown"]
-        published = example["minio"]
-        image = client.get(f"{prefix}{published['image']}")
-        assert image.headers["content-type"] == "image/png"
-        assert published["object_key"].endswith(f"{sha256(image.content).hexdigest()}.png")
-        assert published["read_status"] == 200
-        trace = analyze_intent(IntentRequest(query=example["intent"]["query"]))
-        assert example["intent"] == trace.model_dump()
+        page = client.get("/")
+        assert "proceedings.neurips.cc/paper_files/paper/2019" in page.text
+        assert client.get("/static/examples/completed-demo.json").status_code == 404
         assert client.get("/api/v1/documents", headers={"X-API-Key": "workbench-key"}).json() == {
             "items": []
         }
@@ -110,13 +96,15 @@ def test_milvus_example_cleans_up_after_search_success_and_failure(settings, mon
             ]
         ],
         MilvusException(message="query failed"),
+        RpcError("query deadline exceeded"),
     ]
     with TestClient(app) as client:
         answer = client.post("/api/v1/examples/milvus")
         assert answer.status_code == 200
         assert answer.json()["hits"][0] == {"title": "项目时间表", "score": 0.994}
         assert client.post("/api/v1/examples/milvus").status_code == 503
+        assert client.post("/api/v1/examples/milvus").status_code == 503
     names = [call.args[0] for call in server.create_collection.call_args_list]
-    assert len(set(names)) == 2 and settings.milvus_collection not in names
+    assert len(set(names)) == 3 and settings.milvus_collection not in names
     assert [call.args[0] for call in server.drop_collection.call_args_list] == names
     assert server.search.call_args.kwargs["data"] == [[0.9, 0.1, 0.0]]

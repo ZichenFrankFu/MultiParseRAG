@@ -1,9 +1,11 @@
+from uuid import uuid4
+
 import pytest
 from fastapi.testclient import TestClient
 
 from multiparserag.intent import resolve_intent
 from multiparserag.main import create_app
-from multiparserag.models import ContextRequest
+from multiparserag.models import ContextRequest, Document
 
 
 @pytest.mark.parametrize(
@@ -154,3 +156,50 @@ def test_pytorch_paper_example_traces_the_query_used_for_retrieval(settings, mon
     }
     assert context["intent"] == preview["intent"]
     assert context["retrieval_query"] == preview["retrieval_query"]
+    assert context["intent_trace"] == preview
+
+
+def test_document_query_injects_only_paper_evidence_and_is_saved(settings, monkeypatch):
+    app = create_app(settings)
+    document_id = str(uuid4())
+    query = "请帮我对比一下：PyTorch 与 TensorFlow 的 ResNet-50 吞吐量。"
+    doc = Document(
+        document_id=document_id,
+        filename="pytorch_neurips19.pdf",
+        source_sha256="example",
+        status="ready",
+        index_provider="milvus",
+        index_status="indexed",
+        dataset_id="kb-1",
+    )
+    app.state.repository.save(doc)
+    evidence = "Table 1: PyTorch 212 ± 2, TensorFlow 200 ± 1 images/s"
+
+    def retrieve(request, datasets, documents):
+        assert request.query == "PyTorch 与 TensorFlow 的 ResNet-50 吞吐量。"
+        assert documents == [document_id]
+        return [
+            {
+                "id": "test-table",
+                "dataset_id": datasets[0],
+                "document_id": document_id,
+                "content": evidence,
+                "similarity": 0.9,
+            }
+        ]
+
+    monkeypatch.setattr(app.state.pipeline.vectors, "retrieve", retrieve)
+    with TestClient(app) as client:
+        response = client.post(f"/api/v1/documents/{document_id}/query", json={"query": query})
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]
+    assert result["intent_trace"]["removed_prefix"] == "请帮我"
+    assert result["applied_filters"]["document_ids"] == [document_id]
+    assert result["context_text"] in result["augmented_prompt"]
+    assert query in result["augmented_prompt"]
+    assert "[E1]" in result["augmented_prompt"]
+    assert evidence in result["augmented_prompt"]
+    app = create_app(settings)
+    with TestClient(app) as client:
+        doc = client.get(f"/api/v1/documents/{document_id}").json()
+    assert doc["last_query"] == response.json()

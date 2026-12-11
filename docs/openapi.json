@@ -37,6 +37,60 @@
         }
       }
     },
+    "/api/v1/services": {
+      "get": {
+        "summary": "Service Configuration",
+        "operationId": "service_configuration_api_v1_services_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceConfiguration"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Save Service Configuration",
+        "operationId": "save_service_configuration_api_v1_services_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceOptions"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceConfiguration"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/examples/mineru": {
       "post": {
         "summary": "Mineru Example",
@@ -225,6 +279,46 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{document_id}/published-markdown": {
+      "get": {
+        "summary": "Published Markdown",
+        "operationId": "published_markdown_api_v1_documents__document_id__published_markdown_get",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedLink"
+                }
               }
             }
           },
@@ -458,6 +552,56 @@
         }
       }
     },
+    "/api/v1/documents/{document_id}/query": {
+      "post": {
+        "summary": "Query Document",
+        "operationId": "query_document_api_v1_documents__document_id__query_post",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletedQuery"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/context": {
       "post": {
         "summary": "Context",
@@ -528,6 +672,26 @@
           "size_bytes": {
             "type": "integer",
             "title": "Size Bytes"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "table"
+            ],
+            "title": "Kind",
+            "default": "image"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
           }
         },
         "additionalProperties": false,
@@ -561,6 +725,23 @@
           "file"
         ],
         "title": "Body_ingest_api_v1_documents_post"
+      },
+      "CompletedQuery": {
+        "properties": {
+          "finished_at": {
+            "type": "string",
+            "title": "Finished At"
+          },
+          "result": {
+            "$ref": "#/components/schemas/ContextResponse"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "title": "CompletedQuery"
       },
       "ContextRequest": {
         "properties": {
@@ -671,9 +852,16 @@
             "title": "Schema Version",
             "default": "1.0"
           },
+          "intent_trace": {
+            "$ref": "#/components/schemas/IntentTrace"
+          },
           "context_text": {
             "type": "string",
             "title": "Context Text"
+          },
+          "augmented_prompt": {
+            "type": "string",
+            "title": "Augmented Prompt"
           },
           "evidence": {
             "items": {
@@ -718,7 +906,9 @@
           "query",
           "intent",
           "retrieval_query",
+          "intent_trace",
           "context_text",
+          "augmented_prompt",
           "evidence",
           "assets",
           "applied_filters",
@@ -798,6 +988,31 @@
             ],
             "title": "Markdown Url"
           },
+          "markdown_object": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarkdownObject"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "storage_backend": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "minio",
+                  "local"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Backend"
+          },
           "assets": {
             "items": {
               "$ref": "#/components/schemas/Asset"
@@ -873,6 +1088,26 @@
               }
             ],
             "title": "Index Error"
+          },
+          "index_details": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IndexDetails"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_query": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompletedQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -1012,6 +1247,35 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "IndexDetails": {
+        "properties": {
+          "collection": {
+            "type": "string",
+            "title": "Collection"
+          },
+          "chunk_count": {
+            "type": "integer",
+            "title": "Chunk Count"
+          },
+          "embedding_model": {
+            "type": "string",
+            "title": "Embedding Model"
+          },
+          "embedding_dimension": {
+            "type": "integer",
+            "title": "Embedding Dimension"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "collection",
+          "chunk_count",
+          "embedding_model",
+          "embedding_dimension"
+        ],
+        "title": "IndexDetails"
       },
       "IndexRequest": {
         "properties": {
@@ -1222,6 +1486,30 @@
         ],
         "title": "LinkIndexRequest"
       },
+      "MarkdownObject": {
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "title": "Bucket"
+          },
+          "object_key": {
+            "type": "string",
+            "title": "Object Key"
+          },
+          "endpoint": {
+            "type": "string",
+            "title": "Endpoint"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "bucket",
+          "object_key",
+          "endpoint"
+        ],
+        "title": "MarkdownObject"
+      },
       "MilvusExample": {
         "properties": {
           "query_vector": {
@@ -1323,6 +1611,372 @@
           "markdown"
         ],
         "title": "MinerUExample"
+      },
+      "PublishedLink": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "url",
+          "expires_in"
+        ],
+        "title": "PublishedLink"
+      },
+      "ServiceConfiguration": {
+        "properties": {
+          "editable": {
+            "type": "boolean",
+            "title": "Editable"
+          },
+          "options": {
+            "$ref": "#/components/schemas/ServiceOptions"
+          },
+          "effective": {
+            "$ref": "#/components/schemas/ServiceOptions"
+          },
+          "services": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ServiceState"
+            },
+            "propertyNames": {
+              "enum": [
+                "mineru",
+                "minio",
+                "milvus",
+                "embeddings"
+              ]
+            },
+            "type": "object",
+            "title": "Services"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "editable",
+          "options",
+          "effective",
+          "services"
+        ],
+        "title": "ServiceConfiguration"
+      },
+      "ServiceOptions": {
+        "properties": {
+          "managed": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "mineru",
+                    "minio",
+                    "milvus",
+                    "embeddings"
+                  ]
+                },
+                "type": "array",
+                "maxItems": 4
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Managed"
+          },
+          "mineru_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "http",
+                  "cli"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mineru Mode"
+          },
+          "mineru_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mineru Base Url"
+          },
+          "mineru_tier": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "flash",
+                  "basic",
+                  "standard",
+                  "advanced"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mineru Tier"
+          },
+          "mineru_api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mineru Api Key"
+          },
+          "storage_backend": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "minio",
+                  "local"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Backend"
+          },
+          "minio_endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minio Endpoint"
+          },
+          "minio_secure": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minio Secure"
+          },
+          "minio_bucket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minio Bucket"
+          },
+          "minio_markdown_bucket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minio Markdown Bucket"
+          },
+          "minio_region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minio Region"
+          },
+          "minio_public_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minio Public Base Url"
+          },
+          "minio_access_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minio Access Key"
+          },
+          "minio_secret_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minio Secret Key"
+          },
+          "milvus_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Milvus Uri"
+          },
+          "milvus_collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Milvus Collection"
+          },
+          "milvus_dataset_ids": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Milvus Dataset Ids"
+          },
+          "milvus_token": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Milvus Token"
+          },
+          "embedding_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Base Url"
+          },
+          "embedding_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Model"
+          },
+          "embedding_dimension": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 32768.0,
+                "minimum": 2.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Dimension"
+          },
+          "embedding_api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Api Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ServiceOptions",
+        "description": "Overrides made in the workbench. Unset fields inherit the app's launch settings."
+      },
+      "ServiceState": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "working",
+              "ready",
+              "failed"
+            ],
+            "title": "Status",
+            "default": "idle"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ServiceState"
       },
       "ValidationError": {
         "properties": {

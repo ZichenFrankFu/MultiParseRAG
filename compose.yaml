@@ -19,10 +19,67 @@ services:
       retries: 20
     restart: unless-stopped
 
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.25
+    profiles: [retrieval]
+    environment:
+      ETCD_AUTO_COMPACTION_MODE: revision
+      ETCD_AUTO_COMPACTION_RETENTION: "1000"
+      ETCD_QUOTA_BACKEND_BYTES: "4294967296"
+      ETCD_SNAPSHOT_COUNT: "50000"
+    command:
+      - etcd
+      - --advertise-client-urls=http://etcd:2379
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --data-dir=/etcd
+    volumes:
+      - etcd-data:/etcd
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  milvus:
+    image: milvusdb/milvus:v2.6.14
+    profiles: [retrieval]
+    command: ["milvus", "run", "standalone"]
+    security_opt: ["seccomp:unconfined"]
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: minio:9000
+      MINIO_ACCESS_KEY_ID: ${MPR_MINIO_ACCESS_KEY:-local-development}
+      MINIO_SECRET_ACCESS_KEY: ${MPR_MINIO_SECRET_KEY:-local-development-change-this}
+      MINIO_BUCKET_NAME: multiparserag-milvus
+      MQ_TYPE: woodpecker
+    ports:
+      - "127.0.0.1:19530:19530"
+      - "127.0.0.1:19091:9091"
+    volumes:
+      - milvus-data:/var/lib/milvus
+    depends_on:
+      etcd:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:0.40.22
+    profiles: [embeddings]
+    ports:
+      - "127.0.0.1:11435:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    restart: unless-stopped
+
   storage-init:
     build: .
     profiles: [app]
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
     environment:
       MPR_HOST: 127.0.0.1
       MPR_STORAGE_BACKEND: minio
@@ -37,7 +94,9 @@ services:
   app:
     build: .
     profiles: [app]
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
     environment:
       MPR_HOST: 0.0.0.0
       MPR_API_KEY: ${MPR_API_KEY:-}
@@ -66,4 +125,7 @@ services:
     restart: unless-stopped
 volumes:
   minio-data:
+  etcd-data:
+  milvus-data:
+  ollama-data:
   app-data:

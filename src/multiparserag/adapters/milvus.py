@@ -4,6 +4,7 @@ from itertools import islice
 from threading import Lock
 from uuid import uuid4
 
+from grpc import RpcError
 from pymilvus import DataType, MilvusClient
 from pymilvus.client.types import LoadState
 from pymilvus.exceptions import MilvusException
@@ -65,7 +66,7 @@ class Milvus:
     def datasets(self, requested: list[str]) -> list[str]:
         allowed = self.settings.dataset_ids
         if not allowed:
-            raise ServiceError("请先配置 MPR_MILVUS_DATASET_IDS。", 503)
+            raise ServiceError("请在「连接与配置」填写 Milvus 知识库 ID 或准备本机服务。", 503)
         selected = list(dict.fromkeys(requested)) if requested else allowed
         if not set(selected).issubset(allowed):
             raise ServiceError("请求包含未授权的知识库。", 403)
@@ -143,9 +144,11 @@ class Milvus:
                 # Collection creation also creates an index and loads it, so clean up
                 # even if creation fails after the collection itself was created.
                 client.drop_collection(collection, timeout=RPC_TIMEOUT)
-        except MilvusException as exc:
+        except (MilvusException, RpcError) as exc:
             raise ServiceError(
-                "Milvus 示例执行失败，请检查服务地址、凭证和临时集合的创建与删除权限。", 503
+                f"Milvus 示例失败（{self.settings.milvus_uri}）。"
+                "请准备本机 Milvus，或检查已有服务的凭证和临时集合权限。",
+                503,
             ) from exc
 
     def _collection(self, *, create: bool = False) -> bool:
@@ -212,7 +215,7 @@ class Milvus:
                 )
                 if result.get("upsert_count") != len(data):
                     raise ServiceError("Milvus 未确认全部向量写入，请重试索引。", 503)
-        except MilvusException as exc:
+        except (MilvusException, RpcError) as exc:
             raise ServiceError("Milvus 索引写入失败，请检查服务与连接配置。", 503) from exc
 
     def is_indexed(self, doc: Document) -> bool:
@@ -238,7 +241,7 @@ class Milvus:
                 consistency_level="Strong",
                 timeout=RPC_TIMEOUT,
             )
-        except MilvusException as exc:
+        except (MilvusException, RpcError) as exc:
             raise ServiceError("Milvus 索引状态读取失败，请检查服务与连接配置。", 503) from exc
         return bool(counts) and counts[0].get("count(*)") == expected
 
@@ -270,7 +273,7 @@ class Milvus:
                 consistency_level="Strong",
                 timeout=RPC_TIMEOUT,
             )
-        except MilvusException as exc:
+        except (MilvusException, RpcError) as exc:
             raise ServiceError("Milvus 检索失败，请检查服务与连接配置。", 503) from exc
         return [
             {**hit["entity"], "id": hit["id"], "similarity": hit["distance"]} for hit in results[0]

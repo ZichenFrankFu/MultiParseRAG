@@ -20,31 +20,8 @@ class Asset(StrictModel):
     media_type: str
     sha256: str
     size_bytes: int
-
-
-class Document(StrictModel):
-    schema_version: str = "1.0"
-    document_id: str
-    filename: str
-    source_sha256: str
-    source_media_type: str = "application/pdf"
-    metadata: dict[str, Any] = Field(default_factory=dict)
-    created_at: str = Field(default_factory=now)
-    updated_at: str = Field(default_factory=now)
-    status: Literal["queued", "parsing", "publishing", "ready", "failed"] = "queued"
-    parser: dict[str, str] = Field(default_factory=dict)
-    markdown: str = ""
-    markdown_url: str | None = None
-    assets: list[Asset] = Field(default_factory=list)
-    error: str | None = None
-    index_status: Literal[
-        "not_indexed", "uploading", "indexing", "indexed", "failed", "unknown"
-    ] = "not_indexed"
-    index_provider: Literal["milvus"] | None = None
-    dataset_id: str | None = None
-    # Persisted RAGFlow IDs remain aliases for document filters after reindexing.
-    ragflow_document_id: str | None = None
-    index_error: str | None = None
+    kind: Literal["image", "table"] = "image"
+    page_number: int | None = None
 
 
 class IndexRequest(StrictModel):
@@ -111,13 +88,67 @@ class Evidence(StrictModel):
 
 class ContextResponse(IntentResponse):
     schema_version: str = "1.0"
+    intent_trace: IntentTrace
     context_text: str
+    augmented_prompt: str
     evidence: list[Evidence]
     assets: list[Asset]
     applied_filters: dict[str, Any]
     missing_information: list[str]
     truncated: bool = False
     provider: str = "milvus"
+
+
+class CompletedQuery(StrictModel):
+    finished_at: str = Field(default_factory=now)
+    result: ContextResponse
+
+
+class MarkdownObject(StrictModel):
+    bucket: str
+    object_key: str
+    endpoint: str
+
+
+class PublishedLink(StrictModel):
+    url: str
+    expires_in: int
+
+
+class IndexDetails(StrictModel):
+    collection: str
+    chunk_count: int
+    embedding_model: str
+    embedding_dimension: int
+
+
+class Document(StrictModel):
+    schema_version: str = "1.0"
+    document_id: str
+    filename: str
+    source_sha256: str
+    source_media_type: str = "application/pdf"
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    created_at: str = Field(default_factory=now)
+    updated_at: str = Field(default_factory=now)
+    status: Literal["queued", "parsing", "publishing", "ready", "failed"] = "queued"
+    parser: dict[str, str] = Field(default_factory=dict)
+    markdown: str = ""
+    markdown_url: str | None = None
+    markdown_object: MarkdownObject | None = None
+    storage_backend: Literal["minio", "local"] | None = None
+    assets: list[Asset] = Field(default_factory=list)
+    error: str | None = None
+    index_status: Literal[
+        "not_indexed", "uploading", "indexing", "indexed", "failed", "unknown"
+    ] = "not_indexed"
+    index_provider: Literal["milvus"] | None = None
+    dataset_id: str | None = None
+    # Persisted RAGFlow IDs remain aliases for document filters after reindexing.
+    ragflow_document_id: str | None = None
+    index_error: str | None = None
+    index_details: IndexDetails | None = None
+    last_query: CompletedQuery | None = None
 
 
 class MinerUExample(StrictModel):

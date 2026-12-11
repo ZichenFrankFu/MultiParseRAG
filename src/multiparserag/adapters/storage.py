@@ -1,10 +1,11 @@
-"""Publish extracted raster images through the official MinIO SDK or local HTTP."""
+"""Publish extracted images and optionally store private Markdown in MinIO."""
 
 import hashlib
 import json
 import shutil
+from datetime import timedelta
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 from minio import Minio
@@ -14,7 +15,7 @@ from urllib3.util.retry import Retry
 from urllib3.util.timeout import Timeout
 
 from ..config import Settings
-from ..models import Asset, ServiceError
+from ..models import Asset, MarkdownObject, PublishedLink, ServiceError
 
 FORMATS = {
     "PNG": ("png", "image/png"),
@@ -30,7 +31,7 @@ def minio_client(settings: Settings) -> Minio:
         access_key=settings.minio_access_key.get_secret_value(),
         secret_key=settings.minio_secret_key.get_secret_value(),
         secure=settings.minio_secure,
-        http_client=PoolManager(timeout=Timeout(connect=5, read=30), retries=Retry(total=2)),
+        http_client=PoolManager(timeout=Timeout(connect=3, read=30), retries=Retry(total=0)),
     )
 
 
@@ -60,7 +61,9 @@ class AssetStorage:
                 )
             except Exception as exc:
                 raise ServiceError(
-                    "MinIO 图片上传失败，请检查服务地址、凭证和图片桶写入权限。"
+                    f"MinIO 图片上传失败（{self.settings.minio_endpoint}）。"
+                    "请在「连接与配置」准备本机 MinIO，或检查已有服务的凭证和图片桶写权限。",
+                    503,
                 ) from exc
             # Verify public-read policy anonymously using the server-reachable endpoint.
             scheme = "https" if self.settings.minio_secure else "http"
@@ -92,18 +95,50 @@ class AssetStorage:
             size_bytes=path.stat().st_size,
         )
 
+    def publish_markdown(self, document_id: str, path: Path) -> MarkdownObject | None:
+        bucket = self.settings.minio_markdown_bucket
+        if not self.client or not bucket:
+            return None
+        key = f"{document_id}/document.md"
+        try:
+            self.client.fput_object(
+                bucket, key, str(path), content_type="text/plain; charset=utf-8"
+            )
+        except Exception as exc:
+            raise ServiceError(
+                "MinIO Markdown 上传失败，请检查私有 Markdown 桶和写入权限。"
+            ) from exc
+        return MarkdownObject(bucket=bucket, object_key=key, endpoint=self.settings.minio_endpoint)
 
-def bootstrap():
-    """Explicitly configure a dedicated image-only bucket for anonymous object reads."""
-    settings = Settings()
-    if settings.storage_backend == "local":
-        (settings.data_dir / "public").mkdir(parents=True, exist_ok=True)
-        print("Local image directory is ready.")
-        return
-    client = minio_client(settings)
+    def markdown_link(self, artifact: MarkdownObject) -> PublishedLink:
+        settings = self.settings
+        if (
+            not self.client
+            or settings.minio_endpoint != artifact.endpoint
+            or settings.minio_markdown_bucket != artifact.bucket
+        ):
+            raise ServiceError("请恢复发布此 Markdown 时使用的 MinIO 配置。", 409)
+        public = urlsplit(settings.minio_public_base_url)
+        expires = 15 * 60
+        try:
+            signer = Minio(
+                public.netloc,
+                access_key=settings.minio_access_key.get_secret_value(),
+                secret_key=settings.minio_secret_key.get_secret_value(),
+                secure=public.scheme == "https",
+                region=settings.minio_region,
+            )
+            url = signer.presigned_get_object(
+                artifact.bucket, artifact.object_key, expires=timedelta(seconds=expires)
+            )
+        except Exception as exc:
+            raise ServiceError("MinIO Markdown 链接生成失败，请检查公开地址与访问凭证。") from exc
+        return PublishedLink(url=url, expires_in=expires)
+
+
+def initialize_buckets(settings: Settings, client: Minio):
+    """Grant anonymous reads to the image bucket and create a separate Markdown bucket."""
     bucket = settings.minio_bucket
-    if not client.bucket_exists(bucket):
-        client.make_bucket(bucket)
     policy = {
         "Version": "2012-10-17",
         "Statement": [
@@ -115,8 +150,25 @@ def bootstrap():
             }
         ],
     }
-    client.set_bucket_policy(bucket, json.dumps(policy))
-    print(f"Image bucket {bucket} is ready for anonymous object reads.")
+    try:
+        if not client.bucket_exists(bucket):
+            client.make_bucket(bucket)
+        client.set_bucket_policy(bucket, json.dumps(policy))
+        text_bucket = settings.minio_markdown_bucket
+        if text_bucket and not client.bucket_exists(text_bucket):
+            client.make_bucket(text_bucket)
+    except Exception as exc:
+        raise ServiceError("MinIO 存储桶准备失败，请检查凭证和创建桶的权限。", 503) from exc
+
+
+def bootstrap():
+    settings = Settings()
+    if settings.storage_backend == "local":
+        (settings.data_dir / "public").mkdir(parents=True, exist_ok=True)
+        print("Local image directory is ready.")
+        return
+    initialize_buckets(settings, minio_client(settings))
+    print(f"Image bucket {settings.minio_bucket} is ready for anonymous object reads.")
 
 
 if __name__ == "__main__":
