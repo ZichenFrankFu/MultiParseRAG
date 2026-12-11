@@ -16,7 +16,7 @@ v0.0.1 提供可运行的 Python 服务、基础 Web 工作台、解析与存储
 | MinerU | 本地 `mineru-kit` 或远程 `file-parse-server` 调用；保留 ZIP、Markdown、结构化 JSON 和图片 |
 | 图片存储 | 官方 MinIO Python SDK 上传；检查匿名读取；将 Markdown / HTML 图片引用替换为 URL |
 | 本地模式 | 图片存入本地目录，通过应用 `/assets/` 提供 HTTP 访问 |
-| 基础 UI | 上传与拖放、任务列表、Markdown 原文预览与下载、图片画廊、索引提交、上下文检索、连接配置状态 |
+| 基础 UI | PDF 上传与任务列表、Markdown 和图片预览、索引提交、上下文检索、意图可视化与服务示例 |
 | RAG 框架 | 识别用户意图，分块并向量化 Markdown，通过 Milvus 检索带引用的证据和图片 |
 | 运行基础 | 环境变量配置、Python 依赖锁、Docker Compose、API Key、健康接口、OpenAPI、CI |
 
@@ -137,7 +137,20 @@ uv run multiparserag
 - JSON Schema：`http://localhost:8080/openapi.json`
 - 应用存活：`http://localhost:8080/healthz`
 
-上传 PDF 后，可以预览 Markdown、下载文档、在新标签页打开图片。UI 的连接页面显示配置情况；实际服务可用性由解析、图片上传与检索请求验证。主服务采用单进程、单解析 worker，任务排队运行。
+上传 PDF 后，可以预览 Markdown、下载文档、在新标签页打开图片。主服务采用单进程、单解析 worker，任务排队运行。
+
+在「连接与配置」中，可以单独运行每项示例，也可以点击「运行全部示例」。每张卡片会显示结果、耗时或错误。
+
+| 服务 | 示例操作 | 页面输出 |
+| --- | --- | --- |
+| MinerU | 使用当前 CLI 或 HTTP 配置解析内置的一页 PDF | 实际返回的 Markdown |
+| MinIO | 上传内置 PNG，从浏览器访问公开 URL | 图片和可打开的链接 |
+| Milvus | 创建临时集合，写入三条示例向量并执行余弦相似度检索 | 查询向量、召回顺序和相似度 |
+| 向量模型 | 请求当前配置的嵌入服务 | 输入句子、模型名、向量维度和前几项数值 |
+
+Milvus 示例使用固定输入向量，单独验证数据库的写入和检索。每次运行后会清理临时集合，连接凭证需具备创建和删除集合的权限。MinerU 使用临时目录解析示例，MinIO 重复运行会写入同一个示例图片对象。文档使用本地存储时，MinIO 示例仍会测试 .env 中的 MinIO 配置。
+
+在「检索实验室」中，点击示例问题或「识别意图」可以直接查看问题、意图类型和实际检索词。识别使用与上下文 API 相同的规则，无需启动外部服务。选择手动意图后，也可以检查对应的检索行为。
 
 ### 5. 接入 Milvus 和向量模型
 
@@ -301,6 +314,8 @@ queued → parsing → publishing → ready
 | 方法 | 路径 | 功能 |
 | --- | --- | --- |
 | GET | `/api/v1/status` | 非敏感配置状态 |
+| POST | `/api/v1/intent` | 接收 `query` 和可选的 `intent`，返回识别结果与检索词 |
+| POST | `/api/v1/examples/{mineru,minio,milvus,embeddings}` | 运行对应的服务示例，使用内置输入 |
 | GET | `/api/v1/documents` | 文档列表 |
 | GET | `/api/v1/documents/{id}` | 统一文档对象 |
 | GET | `/api/v1/documents/{id}/markdown` | 下载 Markdown，遵循 API 鉴权 |

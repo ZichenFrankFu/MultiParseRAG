@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import logging
@@ -17,11 +18,19 @@ from pydantic import Field
 
 from . import __version__
 from .config import Settings
+from .examples import embed_sample, parse_sample, publish_sample
+from .intent import resolve_intent
 from .models import (
+    Asset,
     ContextRequest,
     ContextResponse,
     Document,
+    EmbeddingExample,
     IndexRequest,
+    IntentRequest,
+    IntentResponse,
+    MilvusExample,
+    MinerUExample,
     ServiceError,
     StrictModel,
 )
@@ -99,6 +108,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "max_upload_mb": settings.max_upload_mb,
             "connectivity_verified": False,
         }
+
+    @app.post("/api/v1/examples/mineru", response_model=MinerUExample, dependencies=auth)
+    async def mineru_example(request: Request):
+        task = request.app.state.executor.submit(parse_sample, pipeline.parser)
+        return await asyncio.wrap_future(task)
+
+    @app.post("/api/v1/examples/minio", response_model=Asset, dependencies=auth)
+    def minio_example():
+        return publish_sample(pipeline.storage)
+
+    @app.post("/api/v1/examples/milvus", response_model=MilvusExample, dependencies=auth)
+    def milvus_example():
+        return pipeline.vectors.run_example()
+
+    @app.post("/api/v1/examples/embeddings", response_model=EmbeddingExample, dependencies=auth)
+    def embedding_example():
+        return embed_sample(pipeline.vectors.embeddings)
 
     @app.post("/api/v1/documents", status_code=202, response_model=Document, dependencies=auth)
     async def ingest(
@@ -200,6 +226,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def link_index(document_id: UUID, body: LinkIndexRequest):
         get_document(document_id)
         raise HTTPException(409, "历史 RAGFlow 关联已停用，请通过 /index 提交 Milvus 索引。")
+
+    @app.post("/api/v1/intent", response_model=IntentResponse, dependencies=auth)
+    def inspect_intent(body: IntentRequest):
+        intent, retrieval_query = resolve_intent(body)
+        return IntentResponse(query=body.query, intent=intent, retrieval_query=retrieval_query)
 
     @app.post("/api/v1/context", response_model=ContextResponse, dependencies=auth)
     def context(body: ContextRequest):

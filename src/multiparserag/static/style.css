@@ -716,6 +716,7 @@ footer > span:first-child {
   overflow-wrap: anywhere;
 }
 .query-card,
+.intent-card,
 .results-card,
 .settings-card {
   padding: 24px;
@@ -760,8 +761,72 @@ select:focus {
   margin-top: 5px;
   font-size: 11px;
 }
-.query-options .button {
-  padding: 11px 20px;
+.query-actions,
+.intent-samples,
+.service-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.query-actions {
+  justify-content: flex-end;
+}
+.intent-samples {
+  color: #62737c;
+  font-size: 12px;
+}
+.intent-samples button {
+  border: 1px solid #dfe8ea;
+  border-radius: 16px;
+  padding: 5px 11px;
+  background: #f6f9f9;
+  color: #34565e;
+}
+.intent-samples button:hover:not(:disabled) {
+  border-color: #9fbbc0;
+  background: #eef5f6;
+}
+.intent-card .notice {
+  margin-bottom: 0;
+}
+.intent-flow {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 26px;
+  margin: 0;
+  padding: 0;
+}
+.intent-flow li {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-height: 106px;
+  border: 1px solid #e2e9eb;
+  border-radius: 8px;
+  padding: 12px 14px;
+  background: #f7f9fa;
+  overflow-wrap: anywhere;
+}
+.intent-flow li:nth-child(2) {
+  background: #fff5ee;
+  border-color: #f5ded1;
+}
+.intent-flow li + li::before {
+  content: "→";
+  position: absolute;
+  top: calc(50% - 12px);
+  left: -21px;
+  color: #667c83;
+}
+.intent-flow span,
+.intent-flow small,
+.intent-flow code {
+  color: #5c6d76;
+  font-size: 11px;
 }
 .notice {
   background: #f7f8f9;
@@ -805,22 +870,82 @@ select:focus {
 .token-row input {
   flex: 1;
 }
-.service-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 0;
-  border-bottom: 1px solid var(--line);
+.service-section {
+  margin-bottom: 22px;
+}
+.service-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.service-card {
+  padding: 18px 20px;
+}
+.service-card .card-title {
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.service-card .card-title h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.service-summary,
+.service-config {
+  margin: 0 0 4px;
+  color: #5e707a;
   font-size: 12px;
 }
-.service-row small {
-  display: block;
-  font-size: 10px;
-  color: #99a3ab;
-  margin-top: 3px;
+.service-config {
+  color: #6d7d85;
+  overflow-wrap: anywhere;
+  font-size: 11px;
 }
-#service-list {
-  margin: 5px 0 25px;
+.service-card .notice,
+.service-result {
+  margin: 12px 0 0;
+}
+.service-result {
+  border-top: 1px solid var(--line);
+  padding: 12px 0 0;
+  font-size: 12px;
+}
+.service-result .code-panel {
+  min-height: 0;
+  max-height: 240px;
+}
+.example-url,
+.example-caption {
+  color: #586b75;
+  overflow-wrap: anywhere;
+  margin: 0 0 8px;
+}
+.example-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.example-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.example-table th,
+.example-table td {
+  padding: 7px 6px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.example-table th:last-child,
+.example-table td:last-child {
+  text-align: right;
+}
+.example-table tbody tr:first-child {
+  background: #eef6f3;
+  color: #2f6456;
 }
 .settings-card h2 {
   margin-bottom: 14px;
@@ -978,8 +1103,20 @@ select:focus {
   .query-options {
     flex-wrap: wrap;
   }
-  .query-options .button {
-    width: 100%;
+  .service-grid,
+  .intent-flow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .intent-flow {
+    gap: 18px;
+  }
+  .intent-flow li {
+    min-height: 0;
+  }
+  .intent-flow li + li::before {
+    content: "↓";
+    top: -20px;
+    left: 15px;
   }
   .topbar-right .avatar {
     display: none;

@@ -54,13 +54,8 @@ class IndexRequest(StrictModel):
 UserIntent = Literal["lookup", "summarize", "compare", "how_to", "small_talk"]
 
 
-class ContextRequest(StrictModel):
+class IntentRequest(StrictModel):
     query: str = Field(min_length=1, max_length=4000)
-    dataset_ids: list[str] = Field(default_factory=list, max_length=20)
-    document_ids: list[str] = Field(default_factory=list, max_length=100)
-    top_k: int = Field(5, ge=1, le=20)
-    similarity_threshold: float = Field(0.2, ge=0, le=1)
-    max_context_chars: int = Field(12000, ge=500, le=40000)
     intent: UserIntent | Literal["auto"] = Field(
         "auto", description="自动识别用户意图，或指定本次请求的意图。"
     )
@@ -71,6 +66,20 @@ class ContextRequest(StrictModel):
         if not value.strip():
             raise ValueError("query must not be blank")
         return value.strip()
+
+
+class IntentResponse(StrictModel):
+    query: str
+    intent: UserIntent = Field(description="本次请求采用的用户意图。")
+    retrieval_query: str | None = Field(description="向量检索使用的查询。跳过检索时为 null。")
+
+
+class ContextRequest(IntentRequest):
+    dataset_ids: list[str] = Field(default_factory=list, max_length=20)
+    document_ids: list[str] = Field(default_factory=list, max_length=100)
+    top_k: int = Field(5, ge=1, le=20)
+    similarity_threshold: float = Field(0.2, ge=0, le=1)
+    max_context_chars: int = Field(12000, ge=500, le=40000)
 
 
 class Evidence(StrictModel):
@@ -86,11 +95,8 @@ class Evidence(StrictModel):
     asset_ids: list[str] = Field(default_factory=list)
 
 
-class ContextResponse(StrictModel):
+class ContextResponse(IntentResponse):
     schema_version: str = "1.0"
-    query: str
-    intent: UserIntent = Field(description="本次请求采用的用户意图。")
-    retrieval_query: str | None = Field(description="向量检索使用的查询。跳过检索时为 null。")
     context_text: str
     evidence: list[Evidence]
     assets: list[Asset]
@@ -98,6 +104,35 @@ class ContextResponse(StrictModel):
     missing_information: list[str]
     truncated: bool = False
     provider: str = "milvus"
+
+
+class MinerUExample(StrictModel):
+    mode: Literal["http", "cli"]
+    tier: str
+    markdown: str
+
+
+class MilvusExampleRecord(StrictModel):
+    title: str
+    vector: list[float]
+
+
+class MilvusExampleHit(StrictModel):
+    title: str
+    score: float = Field(allow_inf_nan=False)
+
+
+class MilvusExample(StrictModel):
+    query_vector: list[float]
+    records: list[MilvusExampleRecord]
+    hits: list[MilvusExampleHit]
+
+
+class EmbeddingExample(StrictModel):
+    text: str
+    model: str
+    dimension: int
+    vector_preview: list[float]
 
 
 class ServiceError(Exception):

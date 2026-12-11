@@ -58,20 +58,25 @@ class AssetStorage:
                     str(path),
                     content_type=media_type,
                 )
-                # Verify public-read policy anonymously using the server-reachable endpoint.
-                scheme = "https" if self.settings.minio_secure else "http"
-                check_url = (
-                    f"{scheme}://{self.settings.minio_endpoint}/"
-                    f"{self.settings.minio_bucket}/{quote(key, safe='/')}"
-                )
+            except Exception as exc:
+                raise ServiceError(
+                    "MinIO 图片上传失败，请检查服务地址、凭证和图片桶写入权限。"
+                ) from exc
+            # Verify public-read policy anonymously using the server-reachable endpoint.
+            scheme = "https" if self.settings.minio_secure else "http"
+            check_url = (
+                f"{scheme}://{self.settings.minio_endpoint}/"
+                f"{self.settings.minio_bucket}/{quote(key, safe='/')}"
+            )
+            try:
                 with httpx.Client(timeout=10, trust_env=False) as client:
                     response = client.head(check_url)
                     response.raise_for_status()
-                base = self.settings.minio_public_base_url
-            except Exception as exc:
+            except httpx.HTTPError as exc:
                 raise ServiceError(
-                    "MinIO 图片上传或匿名读取失败，请先初始化图片桶并检查连接。"
+                    "MinIO 图片已上传，匿名读取失败。请检查图片桶的公开读取权限。"
                 ) from exc
+            base = self.settings.minio_public_base_url
         else:
             target = self.settings.data_dir / "public" / key
             target.parent.mkdir(parents=True, exist_ok=True)

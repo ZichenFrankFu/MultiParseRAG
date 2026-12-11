@@ -1,6 +1,6 @@
 import re
 
-from .models import ContextRequest, UserIntent
+from .models import IntentRequest, UserIntent
 
 _SMALL_TALK = {
     "hello",
@@ -53,7 +53,7 @@ _PROCEDURE_CUE = re.compile(
 )
 
 
-def resolve_intent(request: ContextRequest) -> tuple[UserIntent, str | None]:
+def resolve_intent(request: IntentRequest) -> tuple[UserIntent, str | None]:
     query = request.query
     directive = _POLITE_PREFIX.sub("", query)
     summarize = _SUMMARY_PREFIX.match(directive)

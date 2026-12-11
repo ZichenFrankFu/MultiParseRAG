@@ -37,6 +37,78 @@
         }
       }
     },
+    "/api/v1/examples/mineru": {
+      "post": {
+        "summary": "Mineru Example",
+        "operationId": "mineru_example_api_v1_examples_mineru_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MinerUExample"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/examples/minio": {
+      "post": {
+        "summary": "Minio Example",
+        "operationId": "minio_example_api_v1_examples_minio_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Asset"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/examples/milvus": {
+      "post": {
+        "summary": "Milvus Example",
+        "operationId": "milvus_example_api_v1_examples_milvus_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MilvusExample"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/examples/embeddings": {
+      "post": {
+        "summary": "Embedding Example",
+        "operationId": "embedding_example_api_v1_examples_embeddings_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmbeddingExample"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/documents": {
       "get": {
         "summary": "List Documents",
@@ -348,6 +420,44 @@
         }
       }
     },
+    "/api/v1/intent": {
+      "post": {
+        "summary": "Inspect Intent",
+        "operationId": "inspect_intent_api_v1_intent_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntentResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/context": {
       "post": {
         "summary": "Context",
@@ -460,6 +570,27 @@
             "minLength": 1,
             "title": "Query"
           },
+          "intent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "lookup",
+                  "summarize",
+                  "compare",
+                  "how_to",
+                  "small_talk"
+                ]
+              },
+              {
+                "type": "string",
+                "const": "auto"
+              }
+            ],
+            "title": "Intent",
+            "description": "自动识别用户意图，或指定本次请求的意图。",
+            "default": "auto"
+          },
           "dataset_ids": {
             "items": {
               "type": "string"
@@ -496,27 +627,6 @@
             "minimum": 500.0,
             "title": "Max Context Chars",
             "default": 12000
-          },
-          "intent": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "lookup",
-                  "summarize",
-                  "compare",
-                  "how_to",
-                  "small_talk"
-                ]
-              },
-              {
-                "type": "string",
-                "const": "auto"
-              }
-            ],
-            "title": "Intent",
-            "description": "自动识别用户意图，或指定本次请求的意图。",
-            "default": "auto"
           }
         },
         "additionalProperties": false,
@@ -528,11 +638,6 @@
       },
       "ContextResponse": {
         "properties": {
-          "schema_version": {
-            "type": "string",
-            "title": "Schema Version",
-            "default": "1.0"
-          },
           "query": {
             "type": "string",
             "title": "Query"
@@ -560,6 +665,11 @@
             ],
             "title": "Retrieval Query",
             "description": "向量检索使用的查询。跳过检索时为 null。"
+          },
+          "schema_version": {
+            "type": "string",
+            "title": "Schema Version",
+            "default": "1.0"
           },
           "context_text": {
             "type": "string",
@@ -791,6 +901,38 @@
         ],
         "title": "DocumentSummary"
       },
+      "EmbeddingExample": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "dimension": {
+            "type": "integer",
+            "title": "Dimension"
+          },
+          "vector_preview": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Vector Preview"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text",
+          "model",
+          "dimension",
+          "vector_preview"
+        ],
+        "title": "EmbeddingExample"
+      },
       "Evidence": {
         "properties": {
           "citation_id": {
@@ -888,6 +1030,83 @@
         ],
         "title": "IndexRequest"
       },
+      "IntentRequest": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Query"
+          },
+          "intent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "lookup",
+                  "summarize",
+                  "compare",
+                  "how_to",
+                  "small_talk"
+                ]
+              },
+              {
+                "type": "string",
+                "const": "auto"
+              }
+            ],
+            "title": "Intent",
+            "description": "自动识别用户意图，或指定本次请求的意图。",
+            "default": "auto"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "title": "IntentRequest"
+      },
+      "IntentResponse": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "title": "Query"
+          },
+          "intent": {
+            "type": "string",
+            "enum": [
+              "lookup",
+              "summarize",
+              "compare",
+              "how_to",
+              "small_talk"
+            ],
+            "title": "Intent",
+            "description": "本次请求采用的用户意图。"
+          },
+          "retrieval_query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrieval Query",
+            "description": "向量检索使用的查询。跳过检索时为 null。"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "query",
+          "intent",
+          "retrieval_query"
+        ],
+        "title": "IntentResponse"
+      },
       "LinkIndexRequest": {
         "properties": {
           "dataset_id": {
@@ -912,6 +1131,108 @@
           "document_id"
         ],
         "title": "LinkIndexRequest"
+      },
+      "MilvusExample": {
+        "properties": {
+          "query_vector": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Query Vector"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/MilvusExampleRecord"
+            },
+            "type": "array",
+            "title": "Records"
+          },
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/MilvusExampleHit"
+            },
+            "type": "array",
+            "title": "Hits"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "query_vector",
+          "records",
+          "hits"
+        ],
+        "title": "MilvusExample"
+      },
+      "MilvusExampleHit": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "score"
+        ],
+        "title": "MilvusExampleHit"
+      },
+      "MilvusExampleRecord": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "vector": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Vector"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "vector"
+        ],
+        "title": "MilvusExampleRecord"
+      },
+      "MinerUExample": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "http",
+              "cli"
+            ],
+            "title": "Mode"
+          },
+          "tier": {
+            "type": "string",
+            "title": "Tier"
+          },
+          "markdown": {
+            "type": "string",
+            "title": "Markdown"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode",
+          "tier",
+          "markdown"
+        ],
+        "title": "MinerUExample"
       },
       "ValidationError": {
         "properties": {

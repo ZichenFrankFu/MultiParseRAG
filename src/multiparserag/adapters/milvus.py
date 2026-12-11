@@ -2,13 +2,21 @@ import re
 from hashlib import sha256
 from itertools import islice
 from threading import Lock
+from uuid import uuid4
 
 from pymilvus import DataType, MilvusClient
 from pymilvus.client.types import LoadState
 from pymilvus.exceptions import MilvusException
 
 from ..config import Settings
-from ..models import ContextRequest, Document, ServiceError
+from ..models import (
+    ContextRequest,
+    Document,
+    MilvusExample,
+    MilvusExampleHit,
+    MilvusExampleRecord,
+    ServiceError,
+)
 from .embeddings import Embeddings
 
 RPC_TIMEOUT = 30
@@ -84,6 +92,61 @@ class Milvus:
             if self._client is not None:
                 self._client.close()
                 self._client = None
+
+    def run_example(self) -> MilvusExample:
+        """Exercise the configured server with an isolated collection of known vectors."""
+        collection = f"mpr_example_{uuid4().hex}"
+        records = [
+            MilvusExampleRecord(title="项目时间表", vector=[1, 0, 0]),
+            MilvusExampleRecord(title="图片存储说明", vector=[0, 1, 0]),
+            MilvusExampleRecord(title="检索功能说明", vector=[0, 0, 1]),
+        ]
+        query = [0.9, 0.1, 0.0]
+        try:
+            client = self.client
+            try:
+                client.create_collection(
+                    collection,
+                    dimension=len(query),
+                    metric_type="COSINE",
+                    consistency_level="Strong",
+                    timeout=RPC_TIMEOUT,
+                )
+                rows = [
+                    {"id": index, **record.model_dump()}
+                    for index, record in enumerate(records, start=1)
+                ]
+                result = client.insert(collection, rows, timeout=RPC_TIMEOUT)
+                if result.get("insert_count") != len(rows):
+                    raise ServiceError("Milvus 未确认全部示例向量写入。", 503)
+                results = client.search(
+                    collection,
+                    data=[query],
+                    limit=len(records),
+                    output_fields=["title"],
+                    search_params={"metric_type": "COSINE"},
+                    consistency_level="Strong",
+                    timeout=RPC_TIMEOUT,
+                )
+                hits = results[0] if results else []
+                if len(hits) != len(records) or hits[0]["id"] != 1:
+                    raise ServiceError("Milvus 返回的示例结果与预期排序不符。", 503)
+                return MilvusExample(
+                    query_vector=query,
+                    records=records,
+                    hits=[
+                        MilvusExampleHit(title=hit["entity"]["title"], score=hit["distance"])
+                        for hit in hits
+                    ],
+                )
+            finally:
+                # Collection creation also creates an index and loads it, so clean up
+                # even if creation fails after the collection itself was created.
+                client.drop_collection(collection, timeout=RPC_TIMEOUT)
+        except MilvusException as exc:
+            raise ServiceError(
+                "Milvus 示例执行失败，请检查服务地址、凭证和临时集合的创建与删除权限。", 503
+            ) from exc
 
     def _collection(self, *, create: bool = False) -> bool:
         name = self.settings.milvus_collection

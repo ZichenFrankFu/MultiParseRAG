@@ -218,8 +218,17 @@
             ><textarea
               id="query-input"
               rows="4"
+              maxlength="4000"
               placeholder="输入问题，检索完成后会显示原文片段与引用来源。"
             ></textarea>
+            <div class="intent-samples" aria-label="用户意图示例">
+              <span>试用示例</span>
+              <button type="button" data-intent-query="试点从哪天开始？">查找事实</button>
+              <button type="button" data-intent-query="请总结一下：试点报告的主要内容">总结资料</button>
+              <button type="button" data-intent-query="请对比：项目时间表和图片存储说明">对比资料</button>
+              <button type="button" data-intent-query="如何打开提取后的图片？">查询步骤</button>
+              <button type="button" data-intent-query="你好！">闲聊</button>
+            </div>
             <div class="query-options">
               <label
                 >知识库<select id="dataset-select">
@@ -239,12 +248,38 @@
                   <option>3</option>
                   <option selected>5</option>
                   <option>10</option>
-                </select></label
-              ><button class="button primary" id="query-button">
-                检索上下文 →
-              </button>
+                </select></label>
+            </div>
+            <div class="query-actions">
+              <button class="button secondary" id="intent-button">识别意图</button>
+              <button class="button primary" id="query-button">检索上下文 →</button>
             </div>
           </div>
+          <section class="card intent-card" aria-labelledby="intent-heading">
+            <div class="card-title">
+              <h2 id="intent-heading">用户意图</h2>
+              <span id="intent-mode" class="badge" hidden></span>
+            </div>
+            <p id="intent-note" class="notice" role="status">
+              选择示例或输入问题，查看识别结果和实际检索词。
+            </p>
+            <ol id="intent-flow" class="intent-flow" aria-live="polite" hidden>
+              <li>
+                <span>输入问题</span>
+                <strong id="intent-input"></strong>
+              </li>
+              <li>
+                <span>识别结果</span>
+                <strong id="intent-result"></strong>
+                <code id="intent-code"></code>
+              </li>
+              <li>
+                <span>检索词</span>
+                <strong id="intent-retrieval-query"></strong>
+                <small id="intent-retrieval-action"></small>
+              </li>
+            </ol>
+          </section>
           <div class="card results-card">
             <div class="card-title">
               <h2>检索结果</h2>
@@ -252,7 +287,6 @@
                 复制上下文
               </button>
             </div>
-            <p id="intent-result" class="notice" aria-live="polite" hidden></p>
             <p id="query-note" class="notice" aria-live="polite">
               检索资料前，请配置 Milvus 和向量模型并完成文档索引。
             </p>
@@ -269,34 +303,36 @@
             <div>
               <div class="eyebrow">CONNECTIONS</div>
               <h1>连接与配置</h1>
-              <p>服务配置从 .env 读取；更改后重启应用生效。</p>
+              <p>用当前配置运行内置示例，查看服务返回的结果。</p>
             </div>
           </div>
+          <section class="service-section" aria-labelledby="service-heading">
+            <div class="card-title">
+              <h2 id="service-heading">连接测试</h2>
+              <button class="button primary" id="run-all-examples">运行全部示例</button>
+            </div>
+            <div id="service-list" class="service-grid"></div>
+          </section>
           <section class="card settings-card">
-            <h2>服务连接</h2>
-            <p class="notice">
-              以下显示配置状态。实际连接会在解析、上传和检索时验证。
-            </p>
-            <div id="service-list"></div>
-            <label class="field-title" for="api-key">工作台访问密钥</label>
+            <h2>工作台访问密钥</h2>
+            <label class="field-title" for="api-key">已启用鉴权时填写 MPR_API_KEY</label>
             <div class="token-row">
               <input
                 id="api-key"
                 type="password"
                 autocomplete="off"
-                placeholder="MPR_API_KEY（本地未启用鉴权时可留空）"
-              /><button class="button primary" id="save-key">连接</button>
+                placeholder="工作台访问密钥"
+              /><button class="button primary" id="save-key">保存密钥</button>
             </div>
             <p class="privacy-note">
-              密钥只保存在当前标签页的会话中。MinerU、MinIO、Milvus 和向量模型的
-              凭证请在服务端 .env 配置。
+              密钥保存在当前标签页的会话中。外部服务的连接参数从服务端 .env 读取，修改后重启应用生效。
             </p>
             <div class="config-help">
               <h3>启动顺序</h3>
               <ol>
                 <li>启动 MinIO 并初始化专用图片桶。</li>
-                <li>启动 MinerU 解析服务与 file-parse-server。</li>
-                <li>启动工作台，上传 PDF 验证 Markdown 与图片链接。</li>
+                <li>配置 MinerU CLI，或启动 HTTP 解析服务与 file-parse-server。</li>
+                <li>启动工作台，运行服务示例。</li>
                 <li>配置 Milvus、向量模型与知识库后提交索引。</li>
               </ol>
               <a class="text-link" href="/docs" target="_blank" rel="noopener"

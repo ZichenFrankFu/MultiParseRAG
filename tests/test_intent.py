@@ -97,3 +97,25 @@ def test_explicit_intent_overrides_classification_and_rejects_invalid_values(set
     assert response.json()["intent"] == "lookup"
     assert response.json()["retrieval_query"] == "你好！"
     assert invalid.status_code == 422
+
+
+def test_intent_preview_works_without_retrieval_services(settings, monkeypatch):
+    app = create_app(settings.model_copy(update={"milvus_dataset_ids": "", "embedding_model": ""}))
+
+    def no_retrieval(_request):
+        pytest.fail("Intent preview must only resolve the question")
+
+    monkeypatch.setattr(app.state.pipeline, "retrieve", no_retrieval)
+    with TestClient(app) as client:
+        summary = client.post("/api/v1/intent", json={"query": "请总结一下：试点报告"})
+        greeting = client.post("/api/v1/intent", json={"query": "你好！"})
+        override = client.post("/api/v1/intent", json={"query": "你好！", "intent": "lookup"})
+        invalid = client.post("/api/v1/intent", json={"query": " "})
+    assert summary.json() == {
+        "query": "请总结一下：试点报告",
+        "intent": "summarize",
+        "retrieval_query": "试点报告",
+    }
+    assert greeting.json()["retrieval_query"] is None
+    assert override.json()["retrieval_query"] == "你好！"
+    assert invalid.status_code == 422
