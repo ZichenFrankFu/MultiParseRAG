@@ -2,8 +2,11 @@
 const $ = (selector) => document.querySelector(selector);
 const paperCaseButton = $("#paper-case-button");
 const paperDocumentButton = $("#paper-document-button");
+const completedExampleId = "completed-example";
+const examplesPath = "/static/examples/";
 const state = {
   documents: [],
+  completedExample: null,
   selectedId: null,
   file: null,
   status: null,
@@ -122,6 +125,21 @@ $("#upload-button").addEventListener("click", async () => {
     button.textContent = "上传并解析";
   }
 });
+function taskRow(id, title, description, label, status) {
+  const selected = state.selectedId === id;
+  const row = node("button", undefined, `document-row${selected ? " selected" : ""}`);
+  row.setAttribute("aria-pressed", selected);
+  const info = node("div", undefined, "doc-info");
+  info.append(node("strong", title), node("small", description));
+  row.append(info, node("span", label, `badge ${status}`));
+  row.addEventListener("click", () => {
+    state.selectedId = id;
+    renderDocuments();
+    renderDetail();
+  });
+  return row;
+}
+
 function renderDocuments() {
   const docs = state.documents;
   $("#stat-total").textContent = docs.length;
@@ -137,28 +155,26 @@ function renderDocuments() {
   ).length;
   const list = $("#document-list");
   list.replaceChildren();
-  if (!docs.length) list.append(node("p", "暂无文档", "empty-state"));
+  if (state.completedExample) {
+    list.append(taskRow(
+      completedExampleId, state.completedExample.title, "内置用例", "已完成", "ready",
+    ));
+  } else if (!docs.length) {
+    list.append(node("p", "暂无文档", "empty-state"));
+  }
   for (const doc of docs) {
-    const row = node(
-      "button",
-      undefined,
-      `document-row${state.selectedId === doc.document_id ? " selected" : ""}`,
-    );
-    const info = node("div", undefined, "doc-info");
-    info.append(
-      node("strong", doc.filename),
-      node("small", new Date(doc.created_at).toLocaleDateString("zh-CN")),
-    );
-    row.append(info, node("span", statuses[doc.status], `badge ${doc.status}`));
-    row.addEventListener("click", () => {
-      state.selectedId = doc.document_id;
-      renderDocuments();
-      renderDetail();
-    });
-    list.append(row);
+    list.append(taskRow(
+      doc.document_id,
+      doc.filename,
+      new Date(doc.created_at).toLocaleDateString("zh-CN"),
+      statuses[doc.status],
+      doc.status,
+    ));
   }
 }
 function renderDetail() {
+  $("#completed-example").hidden =
+    !state.completedExample || state.selectedId !== completedExampleId;
   const doc = state.documents.find((d) => d.document_id === state.selectedId);
   $("#document-detail").hidden = !doc;
   if (!doc) return;
@@ -301,20 +317,21 @@ function openPaperCase(doc) {
   analyzeQuery(false);
 }
 
-function renderIntent(result) {
-  $("#intent-input").textContent = result.query;
-  $("#intent-mode").textContent = result.mode === "auto" ? "自动识别" : "手动指定";
-  $("#intent-prefix").textContent = result.removed_prefix ? `去掉「${result.removed_prefix.trim()}」` : "";
-  $("#intent-prefix").hidden = !result.removed_prefix;
-  $("#intent-normalized").textContent =
+function renderIntentSteps(output, result) {
+  const steps = $("#intent-steps").content.cloneNode(true);
+  const field = (key) => steps.querySelector(`[data-trace="${key}"]`);
+  field("input").textContent = result.query;
+  const prefix = field("prefix");
+  prefix.textContent = result.removed_prefix ? `去掉「${result.removed_prefix.trim()}」` : "";
+  prefix.hidden = !result.removed_prefix;
+  field("normalized").textContent =
     result.normalized_query === result.query ? "沿用原问题" : result.normalized_query || "空文本";
   const label = intentLabels[result.intent] || result.intent;
-  const intentResult = $("#intent-result");
+  const intentResult = field("result");
   intentResult.textContent =
     result.mode === "auto" && result.intent === "lookup" ? `${label} · 默认` : label;
   intentResult.hidden = result.rule_checks.some((check) => check.match !== null);
-  const checks = $("#intent-checks");
-  checks.replaceChildren();
+  const checks = steps.querySelector(".intent-checks");
   checks.hidden = !result.rule_checks.length;
   for (const check of result.rule_checks) {
     const row = node("li", undefined, check.match === null ? "" : "matched");
@@ -324,14 +341,48 @@ function renderIntent(result) {
     );
     checks.append(row);
   }
-  $("#intent-retrieval-query").textContent =
+  field("query").textContent =
     { skip: "跳过文档检索", keep: "沿用原问题", rewrite: result.retrieval_query }[
       result.retrieval_action
     ];
-  const action = $("#intent-retrieval-action");
+  const action = field("action");
   action.hidden = !result.removed_instruction;
   action.textContent = result.removed_instruction ? `去掉「${result.removed_instruction.trim()}」` : "";
+  output.replaceChildren(steps);
+}
+
+function renderIntent(result) {
+  $("#intent-mode").textContent = result.mode === "auto" ? "自动识别" : "手动指定";
+  renderIntentSteps($("#intent-flow"), result);
   $("#intent-panel").hidden = false;
+}
+
+async function loadCompletedExample() {
+  try {
+    const response = await fetch(`${examplesPath}completed-demo.json`);
+    if (!response.ok) throw new Error("演示记录请求失败");
+    const example = await response.json();
+    const parser = example.mineru;
+    const storage = example.minio;
+    $("#completed-title").textContent = example.title;
+    $("#completed-pdf").href = examplesPath + example.pdf;
+    $("#completed-parser").textContent =
+      `${parser.pages} 页 · ${parser.mode.toUpperCase()} · ${parser.tier} · ${parser.version}`;
+    $("#completed-markdown").textContent = parser.markdown;
+    $("#completed-storage-status").textContent =
+      `${storage.backend} · 上传成功 · 匿名读取 HTTP ${storage.read_status}`;
+    $("#completed-image-link").href = examplesPath + storage.image;
+    $("#completed-image").src = examplesPath + storage.image;
+    $("#completed-bucket").textContent = storage.bucket;
+    $("#completed-object-key").textContent = storage.object_key;
+    renderIntentSteps($("#completed-intent-flow"), example.intent);
+    state.completedExample = example;
+    state.selectedId ??= completedExampleId;
+    renderDocuments();
+    renderDetail();
+  } catch {
+    toast("内置用例加载失败。", true);
+  }
 }
 
 function renderContext(result) {
@@ -509,13 +560,13 @@ const serviceExamples = [
   {
     id: "mineru",
     name: "MinerU",
-    input: ["示例 PDF ↗", "/static/examples/sample-report.pdf"],
+    input: ["示例 PDF ↗", examplesPath + "sample-report.pdf"],
     render: showMineruExample,
   },
   {
     id: "minio",
     name: "MinIO",
-    input: ["示例 PNG ↗", "/static/examples/sample-chart.png"],
+    input: ["示例 PNG ↗", examplesPath + "sample-chart.png"],
     render: showMinioExample,
   },
   {
@@ -624,9 +675,11 @@ async function loadStatus() {
     $("#service-embeddings-config").textContent =
       status.embedding_configured ? "" : "请配置 MPR_EMBEDDING_MODEL";
   } catch (error) {
+    state.status = null;
+    renderDetail();
     toast(error.message, true);
     $("#auth-settings").open = true;
-    view("settings");
+    if (!state.completedExample) view("settings");
   }
 }
 $("#save-key").addEventListener("click", async () => {
@@ -637,6 +690,7 @@ $("#save-key").addEventListener("click", async () => {
 });
 async function start() {
   buildServiceCards();
+  await loadCompletedExample();
   await loadStatus();
   await refresh(false);
 }

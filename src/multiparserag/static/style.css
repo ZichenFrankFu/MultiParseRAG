@@ -197,6 +197,7 @@ nav {
 }
 .workspace-grid,
 .detail-grid,
+.completed-grid,
 .service-grid {
   display: grid;
   gap: 14px;
@@ -206,6 +207,50 @@ nav {
 }
 .detail-grid {
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+}
+.completed-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.completed-stage {
+  min-width: 0;
+  padding: 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.completed-stage h3,
+.completed-intent > h3 {
+  margin-bottom: 6px;
+}
+.completed-stage .code-panel {
+  max-height: 184px;
+}
+.completed-image {
+  display: grid;
+  gap: 4px;
+}
+.completed-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 148px;
+  border-radius: 5px;
+}
+.completed-stage details {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.completed-object {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 9px;
+  margin: 6px 0 0;
+}
+.completed-object dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.completed-intent {
+  margin-top: 12px;
 }
 .dropzone {
   position: relative;
@@ -715,6 +760,7 @@ textarea {
     font-size: 22px;
   }
   .workspace-grid,
+  .completed-grid,
   .detail-grid {
     grid-template-columns: 1fr;
   }

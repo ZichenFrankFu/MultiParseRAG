@@ -1,4 +1,5 @@
 from functools import partial
+from hashlib import sha256
 from pathlib import Path
 from threading import current_thread
 from unittest.mock import Mock
@@ -9,7 +10,32 @@ from pydantic import SecretStr
 from pymilvus.exceptions import MilvusException
 
 from multiparserag.adapters import storage
+from multiparserag.intent import analyze_intent
 from multiparserag.main import create_app
+from multiparserag.models import IntentRequest
+
+
+def test_completed_demo_is_packaged_and_independent_of_the_document_catalog(settings):
+    settings.api_key = SecretStr("workbench-key")
+    with TestClient(create_app(settings)) as client:
+        prefix = "/static/examples/"
+        response = client.get(f"{prefix}completed-demo.json")
+        assert response.status_code == 200
+        example = response.json()
+        pdf = client.get(f"{prefix}{example['pdf']}")
+        assert pdf.content.startswith(b"%PDF-")
+        assert "ResNet-50" in example["mineru"]["markdown"]
+        assert "MobileNet" in example["mineru"]["markdown"]
+        published = example["minio"]
+        image = client.get(f"{prefix}{published['image']}")
+        assert image.headers["content-type"] == "image/png"
+        assert published["object_key"].endswith(f"{sha256(image.content).hexdigest()}.png")
+        assert published["read_status"] == 200
+        trace = analyze_intent(IntentRequest(query=example["intent"]["query"]))
+        assert example["intent"] == trace.model_dump()
+        assert client.get("/api/v1/documents", headers={"X-API-Key": "workbench-key"}).json() == {
+            "items": []
+        }
 
 
 def test_examples_require_app_key(settings):

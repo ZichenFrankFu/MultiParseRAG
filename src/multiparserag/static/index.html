@@ -30,7 +30,7 @@
       <section class="page-view" id="view-documents">
         <div class="page-heading"><h1>文档工作台</h1></div>
         <dl class="stats">
-          <div><dt>文档</dt><dd id="stat-total">0</dd></div>
+          <div><dt>已上传</dt><dd id="stat-total">0</dd></div>
           <div><dt>已解析</dt><dd id="stat-ready">0</dd></div>
           <div><dt>图片</dt><dd id="stat-assets">0</dd></div>
           <div><dt>已索引</dt><dd id="stat-indexed">0</dd></div>
@@ -60,6 +60,41 @@
             <div id="document-list"><p class="empty-state">暂无文档</p></div>
           </section>
         </div>
+        <section class="card detail-card" id="completed-example" aria-labelledby="completed-title" hidden>
+          <div class="card-title">
+            <div>
+              <h2 id="completed-title"></h2>
+              <p class="example-caption">已保存的演示记录</p>
+            </div>
+            <a class="button secondary" id="completed-pdf" target="_blank" rel="noopener">输入 PDF ↗</a>
+          </div>
+          <div class="completed-grid">
+            <section class="completed-stage" aria-labelledby="completed-mineru">
+              <h3 id="completed-mineru">MinerU</h3>
+              <p class="example-caption" id="completed-parser"></p>
+              <pre class="code-panel" id="completed-markdown"></pre>
+            </section>
+            <section class="completed-stage" aria-labelledby="completed-minio">
+              <h3 id="completed-minio">MinIO</h3>
+              <p class="example-caption" id="completed-storage-status"></p>
+              <a class="completed-image text-link" id="completed-image-link" target="_blank" rel="noopener">
+                <img id="completed-image" alt="PyTorch 与 TensorFlow 的示例吞吐量图表" />
+                <span>打开样例图片 ↗</span>
+              </a>
+              <details>
+                <summary>对象信息</summary>
+                <dl class="completed-object">
+                  <dt>存储桶</dt><dd id="completed-bucket"></dd>
+                  <dt>对象键</dt><dd id="completed-object-key"></dd>
+                </dl>
+              </details>
+            </section>
+          </div>
+          <section class="completed-intent" aria-labelledby="completed-intent">
+            <h3 id="completed-intent">User Intent</h3>
+            <ol id="completed-intent-flow" class="intent-flow"></ol>
+          </section>
+        </section>
         <section class="card detail-card" id="document-detail" hidden>
           <div class="card-title">
             <h2 id="detail-title"></h2>
@@ -133,27 +168,7 @@
             <h2 id="intent-heading">识别步骤</h2>
             <span id="intent-mode" class="badge"></span>
           </div>
-          <ol id="intent-flow" class="intent-flow" aria-live="polite">
-            <li>
-              <h3>原问题</h3>
-              <p id="intent-input"></p>
-            </li>
-            <li>
-              <h3>预处理</h3>
-              <small id="intent-prefix" hidden></small>
-              <p id="intent-normalized"></p>
-            </li>
-            <li>
-              <h3>规则判定</h3>
-              <strong id="intent-result"></strong>
-              <ul id="intent-checks" class="intent-checks" hidden></ul>
-            </li>
-            <li>
-              <h3>检索词</h3>
-              <small id="intent-retrieval-action" hidden></small>
-              <p id="intent-retrieval-query"></p>
-            </li>
-          </ol>
+          <ol id="intent-flow" class="intent-flow" aria-live="polite"></ol>
         </section>
         <section class="card results-card" id="query-results" hidden>
           <div class="card-title">
@@ -186,6 +201,27 @@
         </details>
       </section>
     </main>
+    <template id="intent-steps">
+      <li>
+        <h3>原问题</h3>
+        <p data-trace="input"></p>
+      </li>
+      <li>
+        <h3>预处理</h3>
+        <small data-trace="prefix" hidden></small>
+        <p data-trace="normalized"></p>
+      </li>
+      <li>
+        <h3>规则判定</h3>
+        <strong data-trace="result"></strong>
+        <ul class="intent-checks" hidden></ul>
+      </li>
+      <li>
+        <h3>检索词</h3>
+        <small data-trace="action" hidden></small>
+        <p data-trace="query"></p>
+      </li>
+    </template>
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   </body>
 </html>
