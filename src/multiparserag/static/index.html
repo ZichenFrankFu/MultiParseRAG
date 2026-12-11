@@ -27,6 +27,10 @@
       <a class="sidebar-link" href="/docs" target="_blank" rel="noopener">API 文档 ↗</a>
     </aside>
     <main class="page">
+      <div class="workspace-notice notice error" id="workspace-notice" hidden>
+        <p id="workspace-message" role="status"></p>
+        <button class="button secondary" id="open-access-settings" hidden>填写访问密钥</button>
+      </div>
       <section class="page-view" id="view-documents">
         <div class="page-heading"><h1>文档工作台</h1></div>
         <dl class="stats">
@@ -36,92 +40,100 @@
           <div><dt>已索引</dt><dd id="stat-indexed">0</dd></div>
         </dl>
         <div class="workspace-grid">
-          <section class="card upload-card">
-            <div class="card-title"><h2>上传 PDF</h2></div>
-            <label class="dropzone" id="dropzone" for="file-input">
-              <strong>选择或拖入 PDF</strong>
-              <small id="upload-limit">25 MB 上限</small>
-              <input id="file-input" type="file" accept=".pdf,application/pdf" />
-            </label>
-            <div id="selected-file" class="selected-file" hidden></div>
-            <details class="metadata">
-              <summary>元数据（选填）</summary>
-              <label for="metadata-input">JSON 对象</label>
-              <textarea id="metadata-input" rows="3" spellcheck="false">{}</textarea>
-            </details>
-            <button class="button primary full" id="upload-button" disabled>上传并解析</button>
-            <p class="privacy-note">提取的图片可通过链接公开访问。</p>
-          </section>
-          <section class="card documents-card">
-            <div class="card-title">
-              <h2>文档列表</h2>
-              <button class="icon-button" id="refresh-button" aria-label="刷新文档列表">↻</button>
-            </div>
-            <div id="document-list"><p class="empty-state">暂无文档</p></div>
-          </section>
-        </div>
-        <section class="card detail-card" id="completed-example" aria-labelledby="completed-title" hidden>
-          <div class="card-title">
-            <div>
-              <h2 id="completed-title"></h2>
-              <p class="example-caption">已保存的演示记录</p>
-            </div>
-            <a class="button secondary" id="completed-pdf" target="_blank" rel="noopener">输入 PDF ↗</a>
-          </div>
-          <div class="completed-grid">
-            <section class="completed-stage" aria-labelledby="completed-mineru">
-              <h3 id="completed-mineru">MinerU</h3>
-              <p class="example-caption" id="completed-parser"></p>
-              <pre class="code-panel" id="completed-markdown"></pre>
+          <aside class="workspace-rail" aria-label="文档任务与上传">
+            <section class="card documents-card" aria-labelledby="document-list-title">
+              <div class="card-title">
+                <h2 id="document-list-title">文档列表</h2>
+                <button class="icon-button" id="refresh-button" aria-label="刷新文档列表">↻</button>
+              </div>
+              <div class="document-list" id="document-list">
+                <p class="empty-state" id="empty-catalog">正在读取文档…</p>
+              </div>
+              <p class="notice error" id="catalog-error" role="status" hidden></p>
             </section>
-            <section class="completed-stage" aria-labelledby="completed-minio">
-              <h3 id="completed-minio">MinIO</h3>
-              <p class="example-caption" id="completed-storage-status"></p>
-              <a class="completed-image text-link" id="completed-image-link" target="_blank" rel="noopener">
-                <img id="completed-image" alt="PyTorch 与 TensorFlow 的示例吞吐量图表" />
-                <span>打开样例图片 ↗</span>
-              </a>
-              <details>
-                <summary>对象信息</summary>
-                <dl class="completed-object">
-                  <dt>存储桶</dt><dd id="completed-bucket"></dd>
-                  <dt>对象键</dt><dd id="completed-object-key"></dd>
-                </dl>
-              </details>
-            </section>
-          </div>
-          <section class="completed-intent" aria-labelledby="completed-intent">
-            <h3 id="completed-intent">User Intent</h3>
-            <ol id="completed-intent-flow" class="intent-flow"></ol>
-          </section>
-        </section>
-        <section class="card detail-card" id="document-detail" hidden>
-          <div class="card-title">
-            <h2 id="detail-title"></h2>
-            <div class="detail-actions">
-              <button class="button secondary" id="paper-document-button" hidden>测试论文查询</button>
-              <button class="button secondary" id="retry-button" hidden>重试解析</button>
-              <button class="button secondary" id="download-button">下载 Markdown</button>
-              <button class="button primary" id="index-button">提交索引</button>
-              <button class="button secondary" id="index-refresh-button" hidden>检查索引</button>
-            </div>
-          </div>
-          <div id="detail-message" class="notice" hidden></div>
-          <div class="detail-grid">
-            <div>
-              <h3 class="field-title">Markdown</h3>
-              <pre id="markdown-preview" class="code-panel"></pre>
-            </div>
-            <div>
-              <h3 class="field-title">图片 <span id="asset-count"></span></h3>
-              <div id="asset-gallery" class="asset-gallery"></div>
+            <section class="card upload-card">
+              <div class="card-title"><h2>上传 PDF</h2></div>
+              <label class="dropzone" id="dropzone" for="file-input">
+                <strong>选择或拖入 PDF</strong>
+                <small id="upload-limit">25 MB 上限</small>
+                <input id="file-input" type="file" accept=".pdf,application/pdf" />
+              </label>
+              <div id="selected-file" class="selected-file" hidden></div>
               <details class="metadata">
-                <summary>解析记录 JSON</summary>
-                <pre id="manifest-preview" class="code-panel"></pre>
+                <summary>元数据（选填）</summary>
+                <label for="metadata-input">JSON 对象</label>
+                <textarea id="metadata-input" rows="3" spellcheck="false">{}</textarea>
               </details>
-            </div>
+              <button class="button primary full" id="upload-button" disabled>上传并解析</button>
+              <p class="privacy-note">提取的图片可通过链接公开访问。</p>
+            </section>
+          </aside>
+          <div class="workspace-detail" id="task-detail">
+            <p class="card empty-detail" id="empty-detail">选择文档查看详情</p>
+            <section class="card detail-card" id="completed-example" aria-labelledby="completed-title" hidden>
+              <div class="card-title">
+                <div>
+                  <h2 id="completed-title"></h2>
+                  <p class="example-caption">已保存的演示记录</p>
+                </div>
+                <a class="button secondary" id="completed-pdf" target="_blank" rel="noopener">输入 PDF ↗</a>
+              </div>
+              <div class="completed-grid">
+                <section class="completed-stage" aria-labelledby="completed-mineru">
+                  <h3 id="completed-mineru">MinerU</h3>
+                  <p class="example-caption" id="completed-parser"></p>
+                  <pre class="code-panel" id="completed-markdown"></pre>
+                </section>
+                <section class="completed-stage" aria-labelledby="completed-minio">
+                  <h3 id="completed-minio">MinIO</h3>
+                  <p class="example-caption" id="completed-storage-status"></p>
+                  <a class="completed-image text-link" id="completed-image-link" target="_blank" rel="noopener">
+                    <img id="completed-image" alt="PyTorch 与 TensorFlow 的示例吞吐量图表" />
+                    <span>打开样例图片 ↗</span>
+                  </a>
+                  <details>
+                    <summary>对象信息</summary>
+                    <dl class="completed-object">
+                      <dt>存储桶</dt><dd id="completed-bucket"></dd>
+                      <dt>对象键</dt><dd id="completed-object-key"></dd>
+                    </dl>
+                  </details>
+                </section>
+              </div>
+              <section class="completed-intent" aria-labelledby="completed-intent">
+                <h3 id="completed-intent">User Intent</h3>
+                <ol id="completed-intent-flow" class="intent-flow"></ol>
+              </section>
+            </section>
+            <section class="card detail-card" id="document-detail" hidden>
+              <div class="card-title">
+                <h2 id="detail-title"></h2>
+                <div class="detail-actions">
+                  <button class="button secondary" id="paper-document-button" hidden>测试论文查询</button>
+                  <button class="button secondary" id="retry-button" hidden>重试解析</button>
+                  <button class="button secondary" id="download-button">下载 Markdown</button>
+                  <button class="button primary" id="index-button">提交索引</button>
+                  <button class="button secondary" id="index-refresh-button" hidden>检查索引</button>
+                </div>
+              </div>
+              <div id="detail-message" class="notice" hidden></div>
+              <div class="detail-grid">
+                <div>
+                  <h3 class="field-title">Markdown</h3>
+                  <pre id="markdown-preview" class="code-panel"></pre>
+                </div>
+                <div>
+                  <h3 class="field-title">图片 <span id="asset-count"></span></h3>
+                  <div id="asset-gallery" class="asset-gallery"></div>
+                  <details class="metadata" id="document-manifest">
+                    <summary>解析记录 JSON</summary>
+                    <pre id="manifest-preview" class="code-panel"></pre>
+                  </details>
+                </div>
+              </div>
+            </section>
           </div>
-        </section>
+        </div>
       </section>
 
       <section class="page-view" id="view-retrieval" hidden>
@@ -190,7 +202,6 @@
           <h1 id="connections-heading">连接与配置</h1>
           <button class="button primary" id="run-all-examples">运行全部示例</button>
         </div>
-        <div id="service-list" class="service-grid" aria-labelledby="connections-heading"></div>
         <details class="card settings-card" id="auth-settings">
           <summary>访问密钥</summary>
           <div class="token-row">
@@ -199,6 +210,7 @@
             <button class="button secondary" id="save-key">保存</button>
           </div>
         </details>
+        <div id="service-list" class="service-grid" aria-labelledby="connections-heading"></div>
       </section>
     </main>
     <template id="intent-steps">

@@ -1,4 +1,5 @@
 import time
+from hashlib import sha256
 from uuid import uuid4
 
 import pytest
@@ -17,6 +18,18 @@ def wait_document(client, document_id):
             return doc
         time.sleep(0.02)
     pytest.fail("worker did not complete")
+
+
+def test_workbench_loads_assets_from_the_current_version(settings):
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/")
+        assert page.headers["cache-control"] == "no-cache"
+        for asset in ("app.js", "style.css"):
+            url = f"/static/{asset}"
+            content = client.get(url).content
+            version = sha256(content).hexdigest()[:12]
+            assert f'{url}?v={version}"' in page.text
+            assert client.get(f"{url}?v={version}").content == content
 
 
 def test_pdf_to_markdown_and_public_image(settings, mineru_zip):

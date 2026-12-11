@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 import uvicorn
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 
@@ -239,9 +239,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.mount("/static", StaticFiles(directory=static), name="static")
     app.mount("/assets", StaticFiles(directory=public, follow_symlink=False), name="assets")
 
-    @app.get("/", include_in_schema=False)
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def index_page():
-        return FileResponse(static / "index.html")
+        html = (static / "index.html").read_text(encoding="utf-8")
+        for name in ("app.js", "style.css"):
+            version = hashlib.sha256((static / name).read_bytes()).hexdigest()[:12]
+            url = f"/static/{name}"
+            html = html.replace(url, f"{url}?v={version}")
+        return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
     return app
 
