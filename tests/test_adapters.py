@@ -12,7 +12,7 @@ from multiparserag.adapters.milvus import CHUNK_LENGTH, Milvus, split_markdown
 from multiparserag.adapters.mineru import MinerU, unpack_result
 from multiparserag.adapters.storage import AssetStorage
 from multiparserag.assets import publish_images
-from multiparserag.models import Document, ServiceError
+from multiparserag.models import ContextRequest, Document, IndexDetails, ServiceError
 
 
 def use_transport(monkeypatch, handler):
@@ -259,3 +259,35 @@ def test_milvus_retry_reuses_chunk_ids_and_preserves_content(settings, monkeypat
     assert len({row["id"] for row in second}) == len(chunks)
     assert [row["content"] for row in second] == chunks
     assert {row["dataset_id"] for row in second} == {"kb-1"}
+
+
+def test_milvus_search_pairs_each_document_with_its_active_chunk_size(settings, monkeypatch):
+    adapter = Milvus(settings)
+    client = Mock()
+    client.search.return_value = [[]]
+    monkeypatch.setattr(adapter, "_client", client)
+    monkeypatch.setattr(adapter, "_collection", Mock(return_value=True))
+    monkeypatch.setattr(adapter.embeddings, "embed", lambda _: [[1.0, 0.0, 0.0]])
+    legacy = Document(document_id="legacy", filename="source.pdf", source_sha256="abc")
+    profile = IndexDetails(
+        collection=settings.milvus_collection,
+        chunk_count=3,
+        embedding_model=settings.embedding_model,
+        embedding_dimension=settings.embedding_dimension,
+        chunk_size=450,
+    )
+    rebuilt = legacy.model_copy(update={"document_id": "rebuilt", "index_details": profile})
+    assert (
+        adapter.retrieve(ContextRequest(query="source", top_k=3), ["kb-1"], [legacy, rebuilt]) == []
+    )
+    search = client.search.call_args.kwargs
+    assert search["limit"] == 3
+    assert search["filter_params"] == {
+        "datasets": ["kb-1"],
+        "key0": adapter.index_key(1200),
+        "ids0": ["legacy"],
+        "key1": adapter.index_key(450),
+        "ids1": ["rebuilt"],
+    }
+    assert "(embedding_key == {key0} and document_id in {ids0})" in search["filter"]
+    assert "(embedding_key == {key1} and document_id in {ids1})" in search["filter"]

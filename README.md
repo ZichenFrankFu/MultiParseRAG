@@ -65,13 +65,25 @@ MinIO 的 S3 端口为 `19000`，Milvus 为 `19530`，Ollama 为 `11435`。服�
 ## 知识库
 
 1. 点「新建任务」上传一份 PDF。部门、类型、标题、作者、来源、标签、备注和自定义字段均选填。上传 PyTorch 论文时可以填部门 `paper`、类型 `AI`。
-2. 按部门和类型浏览文件，或搜索文件名和标题。任务列表显示解析、发布和索引进度。打开任务可查看 MinerU 的版本、PDF 处理方式、Markdown、图片与表格链接。MinIO Markdown 的临时链接有效期为 15 分钟。
-3. 在任务详情输入问题并点击「运行检索」。详情记录意图分析来源、检索词、Milvus 证据、注入证据后的提示词和最近一次查询。
-4. 已有任务可以在详情里修改分类和删除。删除会清理该任务的本地文件、MinIO 对象和 Milvus 索引。服务暂时不可用时，任务保留删除状态和错误，恢复连接后可继续删除。
+2. 按部门和类型浏览文件，或搜索文件名和标题。点开任务后选择处理环节，分别查看 PDF 上传记录、MinerU 原始 Markdown 和结果 ZIP、发布后的 Markdown 和图片链接，以及 Milvus 已建索引的片段。MinIO Markdown 的临时链接有效期为 15 分钟。
+3. 已有任务可以在详情里修改分类和删除。删除会清理该任务的本地文件、MinIO 对象和 Milvus 索引。服务暂时不可用时，任务保留删除状态和错误，恢复连接后可继续删除。
+
+## 检索实验室
+
+按数据集或单个文件限定范围，输入问题后可以查看意图分析、检索证据和注入证据后的提示词。选中文件后可查看该文件的上次检索。
+
+| 参数 | 范围 | 生效方式 |
+| --- | --- | --- |
+| Chunk size | 200–4000 字符，默认 1200 | 选择文件后建立或重建索引 |
+| Top K | 1–20，默认 5 | 本次检索召回的最大片段数 |
+| 最低相似度 | 0–1，默认 0.2 | 本次检索保留证据的阈值 |
+| 上下文字符上限 | 500–40000，默认 12000 | 本次检索注入提示词的证据字符预算 |
+
+新分块写入完成后成为该文件的检索版本。重建期间以及重建失败后，可以继续读取原有的有效索引。检索按各文件当前版本召回片段。设置更大的分块并超过旧集合的文本容量时，应用会尝试扩展相应字段。删除任务会清除该文件的全部索引版本。
 
 ## 意图分析 API
 
-「连接与配置」中的「意图分析 API」默认为本地规则。选择 OpenAI（ChatGPT）或 DeepSeek 后填写模型与对应的 API 密钥，保存后可以发起连接测试。自动识别时，模型根据问题分类并生成检索词。模型收到问题文本，PDF、元数据和检索证据留在后续处理流程。手动指定意图使用本地逻辑。模型请求失败时，任务详情显示失败原因和本地规则结果。[OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/)、[DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion)
+「连接与配置」中的「意图分析 API」默认为本地规则。选择 OpenAI（ChatGPT）或 DeepSeek 后填写模型与对应的 API 密钥，保存后可以发起连接测试。自动识别时，模型根据问题分类并生成检索词。模型收到问题文本，PDF、元数据和检索证据留在后续处理流程。手动指定意图使用本地逻辑。模型请求失败时，检索实验室显示失败原因和本地规则结果。[OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/)、[DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion)
 
 ## Docker 应用模式
 
@@ -219,12 +231,16 @@ queued → parsing → publishing → ready
 | GET | `/api/v1/documents/{id}` | 统一文档对象 |
 | PATCH | `/api/v1/documents/{id}/classification` | 修改文件的部门和类型 |
 | DELETE | `/api/v1/documents/{id}` | 删除任务及其产物，完成后返回 `204` |
+| GET | `/api/v1/documents/{id}/source` | 下载原始 PDF |
+| GET | `/api/v1/documents/{id}/parser-markdown` | 查看 MinerU 原始 Markdown |
+| GET | `/api/v1/documents/{id}/parser-archive` | 下载含 Markdown、结构化输出和图片的 MinerU 结果 ZIP |
 | GET | `/api/v1/documents/{id}/markdown` | 下载 Markdown，遵循 API 鉴权 |
 | GET | `/api/v1/documents/{id}/published-markdown` | 获取私有 MinIO Markdown 的限时链接 |
 | POST | `/api/v1/documents/{id}/retry` | 重试失败解析，沿用 MinerU 请求 ID |
-| POST | `/api/v1/documents/{id}/index` | `{"dataset_id":"..."}`，将 Markdown 分块、向量化并写入 Milvus |
+| POST | `/api/v1/documents/{id}/index` | `{"dataset_id":"...","chunk_size":600}`，按给定字符数分块并写入 Milvus。省略 `chunk_size` 时沿用文件的分块参数 |
+| GET | `/api/v1/documents/{id}/index/chunks` | 查看索引片段，支持 `offset` 和 `limit` 分页 |
 | POST | `/api/v1/documents/{id}/index/refresh` | 检查文档在 Milvus 中的索引状态 |
-| POST | `/api/v1/documents/{id}/query` | 在该文档范围检索，持久化意图、证据及最终提示词 |
+| POST / GET | `/api/v1/documents/{id}/query` | 在该文档范围检索并保存结果，或读取上次检索。支持 Top K、相似度阈值和上下文字符上限 |
 
 索引请求在写入完成后返回。失败时可重新提交索引，相同分块使用稳定 ID。旧 `index/link` 接口会引导客户端改用 `index` 重建。
 

@@ -405,6 +405,114 @@
         }
       }
     },
+    "/api/v1/documents/{document_id}/source": {
+      "get": {
+        "summary": "Download Source",
+        "operationId": "download_source_api_v1_documents__document_id__source_get",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/pdf": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{document_id}/parser-markdown": {
+      "get": {
+        "summary": "Parser Markdown",
+        "operationId": "parser_markdown_api_v1_documents__document_id__parser_markdown_get",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/plain": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{document_id}/parser-archive": {
+      "get": {
+        "summary": "Download Parser Archive",
+        "operationId": "download_parser_archive_api_v1_documents__document_id__parser_archive_get",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/zip": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/documents/{document_id}/markdown": {
       "get": {
         "summary": "Download Markdown",
@@ -556,6 +664,69 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Document"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{document_id}/index/chunks": {
+      "get": {
+        "summary": "Index Chunks",
+        "operationId": "index_chunks_api_v1_documents__document_id__index_chunks_get",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 20,
+              "minimum": 1,
+              "default": 8,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexOutput"
                 }
               }
             }
@@ -739,11 +910,49 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/IntentRequest"
+                "$ref": "#/components/schemas/RetrievalRequest"
               }
             }
           }
         },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletedQuery"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Read Last Query",
+        "operationId": "read_last_query_api_v1_documents__document_id__query_get",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Document Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1008,22 +1217,6 @@
             "description": "自动识别用户意图，或指定本次请求的意图。",
             "default": "auto"
           },
-          "dataset_ids": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "maxItems": 20,
-            "title": "Dataset Ids"
-          },
-          "document_ids": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "maxItems": 100,
-            "title": "Document Ids"
-          },
           "top_k": {
             "type": "integer",
             "maximum": 20.0,
@@ -1044,6 +1237,22 @@
             "minimum": 500.0,
             "title": "Max Context Chars",
             "default": 12000
+          },
+          "dataset_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Dataset Ids"
+          },
+          "document_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Document Ids"
           }
         },
         "additionalProperties": false,
@@ -1170,6 +1379,17 @@
           "source_sha256": {
             "type": "string",
             "title": "Source Sha256"
+          },
+          "source_size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Size Bytes"
           },
           "source_media_type": {
             "type": "string",
@@ -1343,6 +1563,14 @@
               }
             ]
           },
+          "index_chunk_size": {
+            "type": "integer",
+            "maximum": 4000.0,
+            "minimum": 200.0,
+            "title": "Index Chunk Size",
+            "description": "每个片段的最大字符数。",
+            "default": 1200
+          },
           "vector_locations": {
             "items": {
               "$ref": "#/components/schemas/VectorLocation"
@@ -1485,6 +1713,61 @@
               }
             ],
             "title": "Delete Error"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "index_chunk_size": {
+            "type": "integer",
+            "maximum": 4000.0,
+            "minimum": 200.0,
+            "title": "Index Chunk Size",
+            "description": "每个片段的最大字符数。",
+            "default": 1200
+          },
+          "indexed_chunk_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4000.0,
+                "minimum": 200.0,
+                "description": "每个片段的最大字符数。"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Indexed Chunk Size"
+          },
+          "chunk_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Count"
+          },
+          "last_query_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Query At"
           }
         },
         "additionalProperties": false,
@@ -1576,6 +1859,20 @@
             "type": "number",
             "title": "Score"
           },
+          "chunk_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4000.0,
+                "minimum": 200.0,
+                "description": "每个片段的最大字符数。"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Size"
+          },
           "positions": {
             "items": {},
             "type": "array",
@@ -1632,6 +1929,14 @@
           "embedding_dimension": {
             "type": "integer",
             "title": "Embedding Dimension"
+          },
+          "chunk_size": {
+            "type": "integer",
+            "maximum": 4000.0,
+            "minimum": 200.0,
+            "title": "Chunk Size",
+            "description": "每个片段的最大字符数。",
+            "default": 1200
           }
         },
         "additionalProperties": false,
@@ -1644,6 +1949,41 @@
         ],
         "title": "IndexDetails"
       },
+      "IndexOutput": {
+        "properties": {
+          "chunk_size": {
+            "type": "integer",
+            "maximum": 4000.0,
+            "minimum": 200.0,
+            "title": "Chunk Size",
+            "description": "每个片段的最大字符数。"
+          },
+          "chunk_count": {
+            "type": "integer",
+            "title": "Chunk Count"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/IndexedChunk"
+            },
+            "type": "array",
+            "title": "Chunks"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "chunk_size",
+          "chunk_count",
+          "offset",
+          "chunks"
+        ],
+        "title": "IndexOutput"
+      },
       "IndexRequest": {
         "properties": {
           "dataset_id": {
@@ -1652,6 +1992,20 @@
             "minLength": 1,
             "pattern": "^[A-Za-z0-9_-]+$",
             "title": "Dataset Id"
+          },
+          "chunk_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4000.0,
+                "minimum": 200.0,
+                "description": "每个片段的最大字符数。"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Size"
           }
         },
         "additionalProperties": false,
@@ -1660,6 +2014,30 @@
           "dataset_id"
         ],
         "title": "IndexRequest"
+      },
+      "IndexedChunk": {
+        "properties": {
+          "chunk_id": {
+            "type": "string",
+            "title": "Chunk Id"
+          },
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "chunk_id",
+          "number",
+          "content"
+        ],
+        "title": "IndexedChunk"
       },
       "IntentRequest": {
         "properties": {
@@ -1884,6 +2262,20 @@
             "pattern": "^[A-Za-z0-9_-]+$",
             "title": "Dataset Id"
           },
+          "chunk_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4000.0,
+                "minimum": 200.0,
+                "description": "每个片段的最大字符数。"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Size"
+          },
           "document_id": {
             "type": "string",
             "maxLength": 128,
@@ -2044,6 +2436,64 @@
           "expires_in"
         ],
         "title": "PublishedLink"
+      },
+      "RetrievalRequest": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Query"
+          },
+          "intent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "lookup",
+                  "summarize",
+                  "compare",
+                  "how_to",
+                  "small_talk"
+                ]
+              },
+              {
+                "type": "string",
+                "const": "auto"
+              }
+            ],
+            "title": "Intent",
+            "description": "自动识别用户意图，或指定本次请求的意图。",
+            "default": "auto"
+          },
+          "top_k": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "default": 5
+          },
+          "similarity_threshold": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Similarity Threshold",
+            "default": 0.2
+          },
+          "max_context_chars": {
+            "type": "integer",
+            "maximum": 40000.0,
+            "minimum": 500.0,
+            "title": "Max Context Chars",
+            "default": 12000
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "title": "RetrievalRequest"
       },
       "ServiceConfiguration": {
         "properties": {

@@ -81,71 +81,63 @@
                 <div class="detail-actions">
                   <button class="button secondary" id="edit-classification">修改分类</button>
                   <button class="button secondary" id="retry-button" hidden>重试任务</button>
-                  <button class="button secondary" id="download-button">下载 Markdown</button>
                   <button class="button danger" id="delete-task">删除任务</button>
                 </div>
               </div>
-              <ol class="workflow-progress" id="workflow-progress" aria-label="文档处理进度">
-                <li><strong>PDF 上传</strong><span></span></li>
-                <li><strong>MinerU 解析</strong><span></span></li>
-                <li><strong>MinIO 发布</strong><span></span></li>
-                <li><strong>Milvus 索引</strong><span></span></li>
-                <li><strong>意图与证据</strong><span></span></li>
+              <ol class="workflow-progress" id="workflow-progress" role="tablist" aria-label="文档处理环节">
+                <li role="presentation"><button type="button" id="tab-upload" role="tab" data-stage="upload" aria-controls="stage-upload" aria-selected="true"><strong>PDF 上传</strong><span></span></button></li>
+                <li role="presentation"><button type="button" id="tab-parse" role="tab" data-stage="parse" aria-controls="stage-parse" aria-selected="false" tabindex="-1"><strong>MinerU 解析</strong><span></span></button></li>
+                <li role="presentation"><button type="button" id="tab-publish" role="tab" data-stage="publish" aria-controls="stage-publish" aria-selected="false" tabindex="-1"><strong>MinIO 发布</strong><span></span></button></li>
+                <li role="presentation"><button type="button" id="tab-index" role="tab" data-stage="index" aria-controls="stage-index" aria-selected="false" tabindex="-1"><strong>Milvus 索引</strong><span></span></button></li>
               </ol>
               <div id="detail-message" class="notice" hidden></div>
-              <details class="metadata task-metadata" id="task-metadata" hidden>
-                <summary>元数据</summary>
-                <dl id="detail-metadata"></dl>
-              </details>
-              <div class="detail-grid" id="document-outputs" hidden>
-                <div>
-                  <h3 class="field-title">MinerU Markdown</h3>
-                  <p class="example-caption" id="parser-details"></p>
-                  <pre id="markdown-preview" class="code-panel"></pre>
-                </div>
-                <div>
-                  <h3 class="field-title">发布的对象</h3>
-                  <div class="publication-actions" id="publication-actions" hidden>
-                    <button id="published-markdown-button" class="button secondary">生成 Markdown 链接</button>
-                    <a id="published-markdown-link" class="text-link" target="_blank" rel="noopener noreferrer" hidden>打开 MinIO Markdown ↗</a>
-                    <small id="published-markdown-expiry" hidden></small>
+              <section class="stage-output" id="stage-upload" role="tabpanel" aria-labelledby="tab-upload" tabindex="0">
+                <div class="card-title"><h3>源文件</h3><button class="button secondary" id="download-source">下载 PDF</button></div>
+                <dl class="output-facts" id="source-details"></dl>
+                <details class="metadata task-metadata" id="task-metadata" hidden>
+                  <summary>元数据</summary>
+                  <dl id="detail-metadata"></dl>
+                </details>
+              </section>
+              <section class="stage-output" id="stage-parse" role="tabpanel" aria-labelledby="tab-parse" tabindex="0" hidden>
+                <div class="card-title"><h3>原始 Markdown</h3><button class="button secondary" id="download-parser" hidden>下载解析结果 ZIP</button></div>
+                <p class="example-caption" id="parser-details"></p>
+                <p class="notice" id="parser-note" role="status" hidden></p>
+                <pre id="parser-preview" class="code-panel" tabindex="0" hidden></pre>
+              </section>
+              <section class="stage-output" id="stage-publish" role="tabpanel" aria-labelledby="tab-publish" tabindex="0" hidden>
+                <div class="card-title"><h3>发布产物</h3><button class="button secondary" id="download-button" hidden>下载 Markdown</button></div>
+                <p class="notice" id="publication-note" role="status" hidden></p>
+                <div class="detail-grid" id="published-output" hidden>
+                  <div>
+                    <h4>发布后的 Markdown</h4>
+                    <pre id="published-preview" class="code-panel" tabindex="0"></pre>
                   </div>
-                  <p class="example-caption" id="publication-note" hidden></p>
-                  <h4 class="asset-heading">图片 <span id="asset-count"></span></h4>
-                  <div id="asset-gallery" class="asset-gallery"></div>
-                  <details class="metadata" id="document-manifest">
-                    <summary>文件和对象信息</summary>
-                    <pre id="manifest-preview" class="code-panel"></pre>
-                  </details>
+                  <div>
+                    <div class="publication-actions" id="publication-actions" hidden>
+                      <button id="published-markdown-button" class="button secondary">生成 Markdown 链接</button>
+                      <a id="published-markdown-link" class="text-link" target="_blank" rel="noopener noreferrer" hidden>打开 MinIO Markdown ↗</a>
+                      <small id="published-markdown-expiry" hidden></small>
+                    </div>
+                    <h4 class="asset-heading">图片 <span id="asset-count"></span></h4>
+                    <div id="asset-gallery" class="asset-gallery"></div>
+                  </div>
                 </div>
-              </div>
-              <section class="workflow-section" id="document-rag" hidden>
-                <div class="card-title">
-                  <h3>检索与提示词</h3>
-                </div>
-                <div class="index-controls">
+              </section>
+              <section class="stage-output" id="stage-index" role="tabpanel" aria-labelledby="tab-index" tabindex="0" hidden>
+                <div class="card-title"><h3>索引片段</h3></div>
+                <div class="index-controls" id="document-index-controls" hidden>
                   <label for="document-dataset">检索数据集</label>
                   <select id="document-dataset"></select>
                   <button class="button secondary" id="index-button">建立索引</button>
-                  <span id="index-details" class="example-caption"></span>
                 </div>
-                <label class="field-title" for="document-query">问题</label>
-                <textarea id="document-query" rows="3" maxlength="4000"></textarea>
-                <div class="query-actions">
-                  <button class="button primary" id="run-document-query">运行检索</button>
-                </div>
-                <p id="document-query-error" class="notice error" role="status" hidden></p>
-                <div id="document-query-result" hidden>
-                  <h3>User Intent</h3>
-                  <ol id="document-intent-flow" class="intent-flow"></ol>
-                  <h3>Milvus 证据</h3>
-                  <p id="document-query-note" class="notice" hidden></p>
-                  <div id="document-evidence"></div>
-                  <div class="card-title">
-                    <h3>注入证据后的提示词</h3>
-                    <button class="button secondary" id="copy-document-prompt">复制</button>
-                  </div>
-                  <pre id="document-prompt" class="code-panel" tabindex="0"></pre>
+                <p id="index-details" class="example-caption"></p>
+                <p class="notice" id="index-output-note" role="status" hidden></p>
+                <div id="index-chunk-list"></div>
+                <div class="chunk-pagination" id="chunk-pagination" hidden>
+                  <button type="button" class="button secondary" id="chunks-prev">上一页</button>
+                  <span id="chunks-range"></span>
+                  <button type="button" class="button secondary" id="chunks-next">下一页</button>
                 </div>
               </section>
             </section>
@@ -217,12 +209,15 @@
         <div class="page-heading">
           <h1>检索实验室</h1>
         </div>
-        <div class="card query-card">
+        <form class="card query-card" id="query-form">
           <label class="field-title" for="query-input">问题</label>
           <textarea id="query-input" rows="3" maxlength="4000"></textarea>
           <div class="query-options">
             <label>检索数据集
               <select id="dataset-select"><option value="">全部</option></select>
+            </label>
+            <label>文件
+              <select id="query-document-select"><option value="">全部已索引文件</option></select>
             </label>
             <label>意图
               <select id="intent-select">
@@ -234,16 +229,30 @@
                 <option value="small_talk">闲聊</option>
               </select>
             </label>
-            <label>片段数
-              <select id="top-k"><option>3</option><option selected>5</option><option>10</option></select>
-            </label>
-            <div class="query-actions">
-              <button class="button secondary" id="intent-button">识别意图</button>
-              <button class="button primary" id="query-button">检索</button>
+          </div>
+          <fieldset class="lab-parameters">
+            <legend>检索参数</legend>
+            <div class="query-options">
+              <label>Top K<input id="top-k" type="number" required min="1" max="20" value="5" /></label>
+              <label>最低相似度<input id="similarity-threshold" type="number" required min="0" max="1" step="any" value="0.20" /></label>
+              <label>上下文字符上限<input id="max-context-chars" type="number" required min="500" max="40000" value="12000" /></label>
             </div>
+          </fieldset>
+          <fieldset class="lab-parameters">
+            <legend>分块索引</legend>
+            <div class="lab-index-controls">
+              <label>Chunk size（字符）<input id="lab-chunk-size" type="number" min="200" max="4000" value="1200" required disabled /></label>
+              <button class="button secondary" id="lab-build-index" type="button" disabled>建立索引</button>
+              <p class="example-caption" id="lab-index-state" role="status"></p>
+            </div>
+          </fieldset>
+          <div class="query-actions">
+            <button class="button secondary" id="last-query-button" type="button" hidden>查看上次检索</button>
+            <button class="button secondary" id="intent-button" type="button">识别意图</button>
+            <button class="button primary" id="query-button" type="submit">检索</button>
           </div>
           <p id="intent-note" class="notice error" role="alert" hidden></p>
-        </div>
+        </form>
         <section class="card intent-card" id="intent-panel" aria-labelledby="intent-heading" hidden>
           <div class="card-title">
             <h2 id="intent-heading">识别步骤</h2>
@@ -256,8 +265,10 @@
             <h2>检索结果</h2>
             <button class="button secondary" id="copy-context" disabled>复制提示词</button>
           </div>
+          <p id="context-settings" class="example-caption" hidden></p>
           <p id="query-note" class="notice" aria-live="polite" hidden></p>
           <div id="evidence-list"></div>
+          <h3 id="context-title" hidden>注入证据后的提示词</h3>
           <pre id="context-preview" class="code-panel" aria-label="注入证据后的提示词" tabindex="0" hidden></pre>
           <details id="response-details" hidden>
             <summary>响应 JSON</summary>

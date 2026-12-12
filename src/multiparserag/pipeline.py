@@ -4,19 +4,23 @@ import shutil
 from pathlib import Path
 from threading import Lock
 
-from .adapters.milvus import Milvus, split_markdown
+from .adapters.milvus import Milvus, chunk_id, chunk_key, split_markdown
 from .adapters.mineru import MinerU
 from .adapters.storage import AssetStorage
 from .assets import publish_images
 from .config import Settings
 from .intent import IntentAnalyzer
 from .models import (
+    CHUNK_LENGTH,
     CompletedQuery,
     ContextRequest,
     ContextResponse,
+    Document,
     Evidence,
     IndexDetails,
-    IntentRequest,
+    IndexedChunk,
+    IndexOutput,
+    RetrievalRequest,
     ServiceError,
     VectorLocation,
 )
@@ -122,7 +126,7 @@ class Pipeline:
                 if doc and doc.status != "deleting":
                     self.repository.update(document_id, status="failed", error=message)
 
-    def index(self, document_id: str, dataset_id: str):
+    def index(self, document_id: str, dataset_id: str, chunk_size: int | None = None):
         self.vectors.datasets([dataset_id])
         if not self.index_lock.acquire(blocking=False):
             raise ServiceError("已有索引提交正在执行，请稍后重试。", 409)
@@ -132,17 +136,28 @@ class Pipeline:
                 raise ServiceError("文档需完成解析后才能提交索引。", 409)
             if doc.index_provider == "milvus" and doc.dataset_id != dataset_id:
                 raise ServiceError("每份文档仅关联一个 Milvus 知识库。", 409)
-            if doc.index_provider == "milvus" and doc.index_status == "indexed":
+            size = chunk_size if chunk_size is not None else doc.index_chunk_size
+            current = doc.index_details
+            current_size = current.chunk_size if current else CHUNK_LENGTH
+            same_index = size == current_size and self.vectors.matches_index(doc)
+            active = doc.index_provider == "milvus" and doc.index_status == "indexed"
+            if active and same_index:
                 self.services.ensure("milvus")
                 if self.vectors.is_indexed(doc):
+                    if doc.index_error or doc.index_chunk_size != size:
+                        return self.repository.update(
+                            document_id, index_error=None, index_chunk_size=size
+                        )
                     return doc
-            self.repository.update(
+            previous = current if active and not same_index else None
+            candidate = self.repository.update(
                 document_id,
                 index_provider="milvus",
                 index_status="indexing",
                 dataset_id=dataset_id,
                 index_error=None,
-                index_details=None,
+                index_chunk_size=size,
+                index_details=previous,
             )
             try:
                 self.services.ensure("milvus")
@@ -158,21 +173,20 @@ class Pipeline:
                 if location not in locations:
                     locations.append(location)
                 self.repository.update(document_id, vector_locations=locations)
-                self.vectors.index(doc, dataset_id)
+                count = self.vectors.index(candidate, dataset_id)
             except Exception as exc:
                 message = exc.message if isinstance(exc, ServiceError) else "索引失败，请检查日志。"
-                self.repository.update(document_id, index_status="failed", index_error=message)
+                self.repository.update(
+                    document_id,
+                    index_status="indexed" if previous else "failed",
+                    index_error=message,
+                )
                 raise
             return self.repository.update(
                 document_id,
                 index_status="indexed",
                 index_error=None,
-                index_details=IndexDetails(
-                    collection=self.settings.milvus_collection,
-                    chunk_count=len(split_markdown(doc.markdown)),
-                    embedding_model=self.settings.embedding_model,
-                    embedding_dimension=self.settings.embedding_dimension,
-                ),
+                index_details=self._index_details(size, count),
             )
         finally:
             self.index_lock.release()
@@ -192,13 +206,52 @@ class Pipeline:
             self.vectors.datasets([doc.dataset_id])
             self.services.ensure("milvus")
             indexed = self.vectors.is_indexed(doc)
+            detail = doc.index_details
+            if indexed and detail is None:
+                size = doc.index_chunk_size
+                detail = self._index_details(size, len(split_markdown(doc.markdown, size)))
             return self.repository.update(
                 document_id,
                 index_status="indexed" if indexed else "failed",
                 index_error=None if indexed else "Milvus 索引缺失或不完整，请重新提交索引。",
+                index_details=detail,
             )
         finally:
             self.index_lock.release()
+
+    def _index_details(self, size: int, count: int) -> IndexDetails:
+        return IndexDetails(
+            collection=self.settings.milvus_collection,
+            chunk_count=count,
+            embedding_model=self.settings.embedding_model,
+            embedding_dimension=self.settings.embedding_dimension,
+            chunk_size=size,
+        )
+
+    def index_output(self, doc: Document, offset: int, limit: int) -> IndexOutput:
+        if not doc.dataset_id or not self._has_index(doc):
+            raise ServiceError("索引完成后可以查看片段。", 409)
+        detail = doc.index_details
+        size = detail.chunk_size if detail else CHUNK_LENGTH
+        key = chunk_key(
+            detail.embedding_model if detail else self.settings.embedding_model,
+            detail.embedding_dimension if detail else self.settings.embedding_dimension,
+            size,
+        )
+        chunks = split_markdown(doc.markdown, size)
+        return IndexOutput(
+            chunk_size=size,
+            chunk_count=len(chunks),
+            offset=offset,
+            chunks=[
+                IndexedChunk(
+                    number=number + 1,
+                    content=content,
+                    chunk_id=chunk_id(doc.dataset_id, doc.document_id, key, number),
+                )
+                for number, content in enumerate(chunks[offset : offset + limit], start=offset)
+            ],
+        )
 
     def delete(self, document_id: str):
         if not self.index_lock.acquire(blocking=False):
@@ -287,11 +340,11 @@ class Pipeline:
         datasets = self.vectors.datasets(request.dataset_ids)
         requested_ids = set(request.document_ids)
         documents = [
-            doc.document_id
+            doc
             for doc in self.repository.list()
             if doc.status == "ready"
-            and doc.index_provider == "milvus"
-            and doc.index_status == "indexed"
+            and self._has_index(doc)
+            and self.vectors.matches_index(doc)
             and doc.dataset_id in datasets
             and (
                 not requested_ids
@@ -303,6 +356,17 @@ class Pipeline:
             self.services.ensure("milvus")
             self.services.ensure("embeddings")
         return datasets, self.vectors.retrieve(request, datasets, documents)
+
+    @staticmethod
+    def _has_index(doc: Document) -> bool:
+        return (
+            doc.status == "ready"
+            and doc.index_provider == "milvus"
+            and (
+                doc.index_status == "indexed"
+                or (doc.index_status == "indexing" and doc.index_details is not None)
+            )
+        )
 
     def context(self, request: ContextRequest) -> ContextResponse:
         trace = self.intent.analyze(request)
@@ -331,10 +395,9 @@ class Pipeline:
             if (
                 dataset not in datasets
                 or not local
-                or local.status != "ready"
                 or local.dataset_id != dataset
-                or local.index_provider != "milvus"
-                or local.index_status != "indexed"
+                or not self._has_index(local)
+                or not self.vectors.matches_index(local)
                 or (
                     request.document_ids
                     and document not in request.document_ids
@@ -343,6 +406,10 @@ class Pipeline:
                 or not chunk_id
                 or chunk_id in seen
             ):
+                continue
+            size = local.index_details.chunk_size if local.index_details else CHUNK_LENGTH
+            hit_key = chunk.get("embedding_key")
+            if hit_key is not None and hit_key != self.vectors.index_key(size):
                 continue
             seen.add(chunk_id)
             content = str(chunk.get("content", "")).strip()
@@ -376,6 +443,7 @@ class Pipeline:
                     title=title,
                     content=content,
                     score=score,
+                    chunk_size=size,
                     positions=chunk.get("positions") or [],
                     asset_ids=[a.asset_id for a in matched],
                 )
@@ -411,15 +479,19 @@ class Pipeline:
                 "dataset_ids": datasets,
                 "document_ids": request.document_ids,
                 "similarity_threshold": request.similarity_threshold,
+                "top_k": request.top_k,
+                "max_context_chars": request.max_context_chars,
             },
             missing_information=missing,
             truncated=truncated,
         )
 
-    def query_document(self, document_id: str, request: IntentRequest) -> CompletedQuery:
+    def query_document(self, document_id: str, request: RetrievalRequest) -> CompletedQuery:
         doc = self.repository.get(document_id)
-        if not doc or doc.status != "ready" or doc.index_status != "indexed" or not doc.dataset_id:
+        if not doc or not doc.dataset_id or not self._has_index(doc):
             raise ServiceError("请先为该文档建立 Milvus 索引。", 409)
+        if not self.vectors.matches_index(doc):
+            raise ServiceError("请使用当前集合和向量模型重新建立索引。", 409)
         result = self.context(
             ContextRequest(
                 **request.model_dump(),

@@ -13,14 +13,19 @@ const state = {
   documentRevision: 0,
   activeDocument: null,
   renderedDocument: null,
+  stage: "upload",
+  parserOutput: null,
+  chunkOutput: null,
+  chunkOffset: 0,
+  renderedChunks: null,
   department: null,
   documentType: null,
   categorySignature: "",
   pendingIndexes: new Set(),
-  pendingQueries: new Set(),
   pendingDeletes: new Set(),
-  queryDrafts: new Map(),
-  queryErrors: new Map(),
+  labDocumentId: "",
+  labScopeKey: "",
+  labRunning: false,
 };
 const statuses = {
   queued: "排队中",
@@ -83,7 +88,9 @@ async function api(path, options = {}) {
     error.intentTrace = payload?.intent_trace;
     throw error;
   }
-  const result = response.status === 204 ? null : await (options.asBlob ? response.blob() : response.json());
+  const result = response.status === 204 ? null : await (
+    options.asBlob ? response.blob() : options.asText ? response.text() : response.json()
+  );
   if (key !== apiKey) throw new Error("访问密钥已切换，请重试。");
   return result;
 }
@@ -373,6 +380,7 @@ function renderDocuments() {
   for (const stale of rows.values()) stale.remove();
   if (focusTarget && document.activeElement !== focusTarget)
     focusTarget.focus({ preventScroll: true });
+  renderLabScope();
 }
 
 function selectedDocument() {
@@ -384,8 +392,11 @@ function openTask(id, doc = null) {
   state.detailRequest = null;
   state.selectedId = id;
   state.activeDocument = doc;
+  state.parserOutput = null;
+  state.chunkOutput = null;
+  state.chunkOffset = 0;
   $("#empty-detail").textContent = "正在读取任务…";
-  renderDetail();
+  selectStage("upload");
   if (!taskDialog.open) taskDialog.showModal();
   if (!doc) loadDocument();
 }
@@ -420,12 +431,122 @@ taskDialog.addEventListener("close", () => {
   state.detailRequest = null;
   state.selectedId = null;
   state.activeDocument = null;
+  state.parserOutput = null;
+  state.chunkOutput = null;
   renderDetail();
 });
 $("#task-search").addEventListener("input", renderDocuments);
 $("#task-status").addEventListener("change", renderDocuments);
 
-function renderWorkflow(doc, indexing, querying) {
+const stageTabs = [...document.querySelectorAll("#workflow-progress [role=tab]")];
+const chunkPageSize = 8;
+
+function selectStage(stage) {
+  state.stage = stage;
+  if (stage === "parse" && state.parserOutput?.error) state.parserOutput = null;
+  if (stage === "index" && state.chunkOutput?.error) state.chunkOutput = null;
+  for (const tab of stageTabs) {
+    const selected = tab.dataset.stage === stage;
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    document.getElementById(tab.getAttribute("aria-controls")).hidden = !selected;
+  }
+  renderDetail();
+}
+for (const [index, tab] of stageTabs.entries()) {
+  tab.addEventListener("click", () => selectStage(tab.dataset.stage));
+  tab.addEventListener("keydown", (event) => {
+    const positions = {
+      ArrowRight: (index + 1) % stageTabs.length,
+      ArrowLeft: (index + stageTabs.length - 1) % stageTabs.length,
+      Home: 0,
+      End: stageTabs.length - 1,
+    };
+    const next = positions[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    selectStage(stageTabs[next].dataset.stage);
+    stageTabs[next].focus();
+  });
+}
+
+function stageNote(id, message, error = false) {
+  const note = $(id);
+  note.textContent = message;
+  note.hidden = !message;
+  note.classList.toggle("error", error);
+}
+
+async function loadStageOutput(field, key, path, options) {
+  const request = { key };
+  state[field] = request;
+  try {
+    request.value = await api(path, options);
+  } catch (error) {
+    request.error = error.message;
+  }
+  if (state[field] === request) renderDetail();
+}
+
+function renderParserOutput(doc) {
+  const available = Boolean(doc.parser.name) && doc.status !== "deleting";
+  $("#download-parser").hidden = !available;
+  if (available && !state.parserOutput)
+    loadStageOutput("parserOutput", doc.document_id, `/documents/${doc.document_id}/parser-markdown`, { asText: true });
+  const output = available ? state.parserOutput : null;
+  const text = output?.value;
+  const preview = $("#parser-preview");
+  preview.hidden = text === undefined;
+  if (text !== undefined && preview.textContent !== text) preview.textContent = text;
+  stageNote("#parser-note", !available ? "解析完成后可查看原始 Markdown。" :
+    output?.error || (text === undefined ? "正在读取解析结果…" : ""), Boolean(output?.error));
+}
+
+function renderChunkOutput(doc) {
+  const available = doc.status === "ready" && (
+    doc.index_status === "indexed" || (doc.index_status === "indexing" && doc.index_details)
+  );
+  const index = doc.index_details;
+  const key = JSON.stringify([doc.document_id, index, state.chunkOffset]);
+  if (available && state.chunkOutput?.key !== key) {
+    loadStageOutput("chunkOutput", key,
+      `/documents/${doc.document_id}/index/chunks?offset=${state.chunkOffset}&limit=${chunkPageSize}`);
+  }
+  const output = available ? state.chunkOutput : null;
+  const values = output?.value;
+  const message = !available ? "建立索引后可查看片段。" :
+    output?.error || (values === undefined ? "正在读取索引片段…" : "");
+  stageNote("#index-output-note", message, Boolean(output?.error));
+  $("#chunk-pagination").hidden = !values || values.chunk_count <= chunkPageSize;
+  if (state.renderedChunks === values) return;
+  state.renderedChunks = values;
+  const list = $("#index-chunk-list");
+  list.replaceChildren();
+  if (!values) return;
+  for (const chunk of values.chunks) {
+    const row = node("details", undefined, "chunk-output");
+    row.append(
+      node("summary", `片段 ${chunk.number} · ${Array.from(chunk.content).length} 字符`),
+      node("code", chunk.chunk_id, "chunk-id"),
+      node("pre", chunk.content, "code-panel"),
+    );
+    row.open = chunk.number === values.offset + 1;
+    list.append(row);
+  }
+  $("#chunks-range").textContent = `${values.offset + 1}–${values.offset + values.chunks.length} / ${values.chunk_count}`;
+  $("#chunks-prev").disabled = values.offset === 0;
+  $("#chunks-next").disabled = values.offset + values.chunks.length >= values.chunk_count;
+}
+$("#chunks-prev").addEventListener("click", () => {
+  state.chunkOffset = Math.max(0, state.chunkOffset - chunkPageSize);
+  renderDetail();
+});
+$("#chunks-next").addEventListener("click", () => {
+  state.chunkOffset += chunkPageSize;
+  renderDetail();
+});
+
+function renderWorkflow(doc, indexing) {
   const parsingDone = Boolean(doc.parser.name);
   const error = doc.status === "failed";
   const stages = [
@@ -438,8 +559,6 @@ function renderWorkflow(doc, indexing, querying) {
       doc.status === "publishing" ? ["parsing", "发布中"] : ["idle", "待发布"],
     indexing ? ["parsing", "建立中"] : doc.index_status === "indexed" ? ["ready", "已建立"] :
       doc.index_status === "failed" ? ["failed", "失败"] : ["idle", "待索引"],
-    querying ? ["parsing", "检索中"] : doc.last_query?.result.evidence.length ? ["ready", "已生成提示词"] :
-      doc.last_query ? ["idle", "无检索证据"] : ["idle", "待检索"],
   ];
   for (const [index, item] of [...$("#workflow-progress").children].entries()) {
     item.dataset.status = stages[index][0];
@@ -449,20 +568,22 @@ function renderWorkflow(doc, indexing, querying) {
     (doc.storage_backend || state.status?.storage_backend) === "local" ? "本地发布" : "MinIO 发布";
 }
 
-function renderIndexControls(doc, indexing, querying) {
+function renderIndexControls(doc, indexing) {
   const datasets = state.status?.dataset_ids || [];
   const select = $("#document-dataset");
   const current = doc.dataset_id || select.value;
   select.replaceChildren(...datasets.map((id) => new Option(id, id)));
   if (!datasets.length) select.add(new Option("请配置检索数据集", ""));
-  if (datasets.includes(current)) select.value = current;
-  select.disabled = Boolean(doc.dataset_id) || indexing || querying || !datasets.length;
+  if (doc.dataset_id && !datasets.includes(doc.dataset_id)) select.add(new Option(doc.dataset_id, doc.dataset_id));
+  if (current) select.value = current;
+  const allowed = datasets.includes(select.value);
+  select.disabled = Boolean(doc.dataset_id) || indexing || !datasets.length;
   const button = $("#index-button");
-  button.disabled = indexing || querying || !datasets.length;
+  button.disabled = indexing || !allowed;
   button.textContent = indexing ? "建立中…" : doc.index_status === "indexed" ? "复验索引" : "建立索引";
   const info = doc.index_details;
   $("#index-details").textContent = info
-    ? `${info.chunk_count} 个片段 · ${info.embedding_model} · ${info.embedding_dimension} 维`
+    ? `${info.chunk_count} 个片段 · 上限 ${info.chunk_size} 字符 · ${info.embedding_model} · ${info.embedding_dimension} 维`
     : "";
 }
 
@@ -476,14 +597,19 @@ function renderDetail() {
     state.renderedDocument = null;
     return;
   }
-  const indexing = state.pendingIndexes.has(doc.document_id);
-  const querying = state.pendingQueries.has(doc.document_id);
+  const indexing = doc.index_status === "indexing" || state.pendingIndexes.has(doc.document_id);
   const ready = doc.status === "ready";
   const deleting = doc.status === "deleting";
-  const busy = ["parsing", "publishing"].includes(doc.status) || indexing || querying ||
-    doc.index_status === "indexing" || state.pendingDeletes.has(doc.document_id);
-  renderWorkflow(doc, indexing, querying && !indexing);
-  renderIndexControls(doc, indexing, querying);
+  const previous = state.renderedDocument;
+  if (previous?.index_details?.chunk_size !== doc.index_details?.chunk_size) {
+    state.chunkOffset = 0;
+    state.chunkOutput = null;
+  }
+  const busy = ["parsing", "publishing"].includes(doc.status) || indexing || state.pendingDeletes.has(doc.document_id);
+  renderWorkflow(doc, indexing);
+  renderIndexControls(doc, indexing);
+  if (state.stage === "parse") renderParserOutput(doc);
+  if (state.stage === "index") renderChunkOutput(doc);
   $("#detail-title").textContent = doc.filename;
   const { department, type } = doc.metadata;
   $("#detail-category").textContent = `${departmentLabel(typeof department === "string" ? department.trim() : "")} / ${typeLabel(typeof type === "string" ? type.trim() : "")}`;
@@ -492,25 +618,27 @@ function renderDetail() {
   $("#delete-task").disabled = busy;
   $("#delete-task").textContent = deleting ? "重试删除" : "删除任务";
   $("#retry-button").hidden = doc.status !== "failed";
-  $("#document-outputs").hidden = deleting || (!ready && !doc.parser.name);
-  $("#document-rag").hidden = !ready;
-  $("#document-query").disabled = querying;
-  $("#run-document-query").disabled = indexing || querying;
-  $("#run-document-query").textContent = querying ? "正在运行…" : "运行检索";
-  const queryError = state.queryErrors.get(doc.document_id);
-  $("#document-query-error").textContent = queryError || "";
-  $("#document-query-error").hidden = !queryError;
+  $("#document-index-controls").hidden = !ready;
+  $("#download-source").disabled = deleting;
+  $("#published-output").hidden = !ready;
   const message = deleting ? doc.delete_error || "正在清理任务文件和索引。" : doc.error || doc.index_error;
   $("#detail-message").hidden = !message;
   $("#detail-message").classList.toggle("error", Boolean(doc.delete_error || !deleting));
   $("#detail-message").textContent = message || "";
-  const previous = state.renderedDocument;
   if (
     previous?.document_id === doc.document_id &&
     previous.updated_at === doc.updated_at &&
     previous.status === doc.status
   ) return;
   state.renderedDocument = doc;
+  const details = $("#source-details");
+  details.replaceChildren(
+    node("dt", "文件名"), node("dd", doc.filename),
+    node("dt", "上传时间"), node("dd", new Date(doc.created_at).toLocaleString("zh-CN")),
+  );
+  if (doc.source_size_bytes !== null && doc.source_size_bytes !== undefined)
+    details.append(node("dt", "大小"), node("dd", `${(doc.source_size_bytes / 1024).toFixed(1)} KiB`));
+  details.append(node("dt", "SHA-256"), node("dd", doc.source_sha256, "chunk-id"));
   const label = { title: "标题", author: "作者", source: "来源", tags: "标签", description: "备注" };
   const metadata = $("#detail-metadata");
   metadata.replaceChildren();
@@ -521,9 +649,6 @@ function renderDetail() {
     metadata.append(node("dt", Object.hasOwn(label, key) ? label[key] : key), node("dd", display));
   }
   $("#task-metadata").hidden = !metadata.childElementCount;
-  if (previous?.document_id !== doc.document_id) {
-    $("#document-query").value = state.queryDrafts.get(doc.document_id) ?? doc.last_query?.result.query ?? "";
-  }
   const link = $("#published-markdown-link");
   if (link.dataset.documentId !== doc.document_id) {
     link.hidden = true;
@@ -531,22 +656,14 @@ function renderDetail() {
     $("#published-markdown-expiry").hidden = true;
   }
   $("#publication-actions").hidden = !doc.markdown_object;
-  $("#publication-note").hidden = Boolean(doc.markdown_object);
-  $("#publication-note").textContent = !ready
-    ? "发布尚未完成。"
-    : doc.storage_backend === "local"
-      ? "当前使用本地文件存储。"
-      : "为已有 MinIO 配置 Markdown 桶可生成文本链接。";
+  stageNote("#publication-note", !ready ? "发布完成后可查看 Markdown 和图片链接。" : "");
   const methods = { auto: "自动", txt: "文本", ocr: "OCR" };
   $("#parser-details").textContent = [
     doc.parser.name, doc.parser.target_version, doc.parser.mode?.toUpperCase(),
     doc.parser.backend ?? doc.parser.tier,
     methods[doc.parser.method], doc.parser.language,
   ].filter(Boolean).join(" · ");
-  $("#markdown-preview").textContent = doc.markdown || statuses[doc.status];
-  if ($("#document-manifest").open)
-    renderManifest(doc);
-  renderDocumentResult(doc.last_query?.result);
+  $("#published-preview").textContent = ready ? doc.markdown : "";
   $("#asset-count").textContent = `(${doc.assets.length})`;
   const gallery = $("#asset-gallery");
   gallery.replaceChildren();
@@ -575,17 +692,6 @@ function renderDetail() {
     gallery.append(link);
   }
 }
-function renderManifest(doc) {
-  const { filename, source_sha256, parser, markdown_object, assets, index_details } = doc;
-  $("#manifest-preview").textContent = JSON.stringify(
-    { filename, source_sha256, parser, markdown_object, assets, index_details }, null, 2,
-  );
-}
-$("#document-manifest").addEventListener("toggle", (event) => {
-  const doc = selectedDocument();
-  if (event.target.open && doc) renderManifest(doc);
-});
-
 function recordDocument(doc) {
   const value = (key) => typeof doc.metadata[key] === "string" ? doc.metadata[key].trim() : "";
   const task = {
@@ -593,6 +699,9 @@ function recordDocument(doc) {
     department: value("department"), document_type: value("type"),
     status: doc.status, index_status: doc.index_status, parsed: Boolean(doc.parser.name),
     delete_error: doc.delete_error, created_at: doc.created_at, updated_at: doc.updated_at,
+    dataset_id: doc.dataset_id, index_chunk_size: doc.index_chunk_size,
+    indexed_chunk_size: doc.index_details?.chunk_size ?? (doc.index_status === "indexed" ? 1200 : null),
+    chunk_count: doc.index_details?.chunk_count, last_query_at: doc.last_query?.finished_at,
   };
   const index = state.documents.findIndex((item) => item.document_id === doc.document_id);
   if (index === -1) state.documents.unshift(task);
@@ -710,8 +819,6 @@ $("#confirm-delete").addEventListener("click", async () => {
   try {
     await api(`/documents/${id}`, { method: "DELETE" });
     state.documents = state.documents.filter((task) => task.document_id !== id);
-    state.queryDrafts.delete(id);
-    state.queryErrors.delete(id);
     state.documentRevision++;
     deleteDialog.close();
     taskDialog.close();
@@ -745,22 +852,31 @@ $("#retry-button").addEventListener("click", async () => {
     button.disabled = false;
   }
 });
-$("#download-button").addEventListener("click", async () => {
-  const doc = selectedDocument();
-  if (!doc || doc.status !== "ready") return;
-  try {
-    const blob = await api(`/documents/${doc.document_id}/markdown`, {
-      asBlob: true,
-    });
-    const link = node("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = doc.filename.replace(/\.pdf$/i, ".md");
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  } catch (error) {
-    toast(error.message, true);
-  }
-});
+for (const [selector, artifact, extension] of [
+  ["#download-source", "source", null],
+  ["#download-parser", "parser-archive", "-mineru.zip"],
+  ["#download-button", "markdown", ".md"],
+]) {
+  $(selector).addEventListener("click", async () => {
+    const doc = selectedDocument();
+    if (!doc) return;
+    const button = $(selector);
+    button.disabled = true;
+    try {
+      const blob = await api(`/documents/${doc.document_id}/${artifact}`, { asBlob: true });
+      const url = URL.createObjectURL(blob);
+      const link = node("a");
+      link.href = url;
+      link.download = extension === null ? doc.filename : doc.filename.replace(/\.pdf$/i, extension);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
 $("#published-markdown-button").addEventListener("click", async () => {
   const doc = selectedDocument();
   const button = $("#published-markdown-button");
@@ -781,16 +897,15 @@ $("#published-markdown-button").addEventListener("click", async () => {
     button.disabled = false;
   }
 });
-async function indexDocument(doc) {
-  const dataset = doc.dataset_id || $("#document-dataset").value;
+async function indexDocument(doc, dataset, chunkSize, verify = false) {
   if (!dataset) throw new Error("请在「连接与配置」准备 Milvus 和向量模型。");
   state.pendingIndexes.add(doc.document_id);
   renderDocuments();
   renderDetail();
   try {
-    const indexed = await api(`/documents/${doc.document_id}/index`, {
+    const indexed = await api(`/documents/${doc.document_id}/index${verify ? "/refresh" : ""}`, {
       method: "POST",
-      body: JSON.stringify({ dataset_id: dataset }),
+      body: verify ? undefined : JSON.stringify({ dataset_id: dataset, chunk_size: chunkSize }),
     });
     recordDocument(indexed);
     return indexed;
@@ -804,45 +919,11 @@ $("#index-button").addEventListener("click", async () => {
   const doc = selectedDocument();
   if (!doc) return;
   try {
-    await indexDocument(doc);
+    await indexDocument(doc, doc.dataset_id || $("#document-dataset").value, null, doc.index_status === "indexed");
   } catch (error) {
     refresh();
     toast(error.message, true);
   }
-});
-$("#document-query").addEventListener("input", (event) =>
-  state.queryDrafts.set(state.selectedId, event.target.value),
-);
-$("#run-document-query").addEventListener("click", async () => {
-  const doc = selectedDocument();
-  const query = $("#document-query").value.trim();
-  if (!doc) return;
-  const id = doc.document_id;
-  if (!query) {
-    state.queryErrors.set(id, "请输入问题。");
-    renderDetail();
-    return;
-  }
-  state.pendingQueries.add(id);
-  state.queryErrors.delete(id);
-  try {
-    const indexed = await indexDocument(doc);
-    const completed = await api(`/documents/${id}/query`, {
-      method: "POST",
-      body: JSON.stringify({ query }),
-    });
-    recordDocument({ ...indexed, last_query: completed, updated_at: completed.finished_at });
-  } catch (error) {
-    state.queryErrors.set(id, error.message);
-    refresh();
-  } finally {
-    state.pendingQueries.delete(id);
-    renderDetail();
-  }
-});
-$("#copy-document-prompt").addEventListener("click", () => {
-  const prompt = selectedDocument()?.last_query?.result.augmented_prompt;
-  if (prompt) copyPrompt(prompt, $("#document-prompt"));
 });
 
 function renderIntentSteps(output, result) {
@@ -900,7 +981,7 @@ function renderEvidence(container, result) {
     card.append(
       node(
         "h3",
-        `[${item.citation_id}] ${item.title} · 相关度 ${item.score.toFixed(3)}`,
+        `[${item.citation_id}] ${item.title} · 相关度 ${item.score.toFixed(3)}${item.chunk_size ? ` · 分块 ${item.chunk_size} 字符` : ""}`,
       ),
       node("p", item.content),
     );
@@ -908,89 +989,187 @@ function renderEvidence(container, result) {
   }
 }
 
-function renderDocumentResult(result) {
-  $("#document-query-result").hidden = !result;
-  if (!result) return;
-  renderIntentSteps($("#document-intent-flow"), result.intent_trace);
-  renderEvidence($("#document-evidence"), result);
-  const note = $("#document-query-note");
-  note.textContent = result.missing_information.join(" ") ||
-    (result.retrieval_query === null ? "本次意图跳过检索。" : "");
-  note.hidden = !note.textContent;
-  $("#document-prompt").textContent = result.augmented_prompt;
-}
-
-function renderContext(result) {
+function renderContext(result, finishedAt = null) {
   state.context = result;
   renderIntent(result.intent_trace);
   $("#context-preview").textContent = result.augmented_prompt;
   $("#context-preview").hidden = false;
+  $("#context-title").hidden = false;
   $("#context-json").textContent = JSON.stringify(result, null, 2);
   $("#response-details").hidden = false;
   $("#copy-context").disabled = !result.augmented_prompt;
-  $("#query-note").textContent = result.missing_information.join(" ");
-  $("#query-note").hidden = !result.missing_information.length;
+  stageNote("#query-note", result.missing_information.join(" ") ||
+    (result.retrieval_query === null ? "本次意图跳过检索。" : ""));
+  const filters = result.applied_filters;
+  const parts = [];
+  if (finishedAt) parts.push(new Date(finishedAt).toLocaleString("zh-CN"));
+  if (filters.top_k !== undefined) parts.push(`Top K ${filters.top_k}`);
+  if (filters.similarity_threshold !== undefined) parts.push(`最低相似度 ${filters.similarity_threshold}`);
+  if (filters.max_context_chars !== undefined) parts.push(`上下文上限 ${filters.max_context_chars} 字符`);
+  $("#context-settings").textContent = parts.join(" · ");
+  $("#context-settings").hidden = !parts.length;
   $("#query-results").hidden = false;
   renderEvidence($("#evidence-list"), result);
 }
 
-async function analyzeQuery(retrieve) {
-  const query = $("#query-input").value.trim();
-  if (!query) return toast("请输入检索问题。", true);
-  const intent = $("#intent-select").value;
-  const dataset = $("#dataset-select").value;
-  const topK = Number($("#top-k").value);
-  const intentButton = $("#intent-button");
-  const queryButton = $("#query-button");
-  const intentNote = $("#intent-note");
-  const queryNote = $("#query-note");
-  const controls = [intentButton, queryButton];
-  for (const control of controls)
-    control.disabled = true;
-  (retrieve ? queryButton : intentButton).textContent =
-    retrieve ? "正在检索…" : "正在识别…";
+function clearLabResults() {
   state.context = null;
   $("#copy-context").disabled = true;
+  $("#context-settings").hidden = true;
+  $("#context-title").hidden = true;
   $("#context-preview").hidden = true;
   $("#response-details").hidden = true;
   $("#evidence-list").replaceChildren();
   $("#intent-panel").hidden = true;
   $("#query-results").hidden = true;
-  intentNote.hidden = true;
-  queryNote.hidden = true;
-  queryNote.className = "notice";
-  const errorNote = retrieve ? queryNote : intentNote;
+  $("#intent-note").hidden = true;
+  $("#query-note").hidden = true;
+}
+
+function labDocument() {
+  return state.documents.find((doc) => doc.document_id === $("#query-document-select").value);
+}
+
+function labDataset(doc) {
+  const datasets = state.status?.dataset_ids || [];
+  const value = doc.dataset_id || $("#dataset-select").value || datasets[0];
+  return datasets.includes(value) ? value : "";
+}
+
+function renderLabScope() {
+  const dataset = $("#dataset-select").value;
+  const select = $("#query-document-select");
+  const documents = state.documents.filter((doc) => doc.status === "ready" &&
+    (!dataset || !doc.dataset_id || doc.dataset_id === dataset));
+  const key = JSON.stringify(documents.map(({ document_id, title, filename }) => [document_id, title, filename]));
+  if (state.labScopeKey !== key) {
+    const current = select.value;
+    state.labScopeKey = key;
+    select.replaceChildren(
+      new Option("全部已索引文件", ""),
+      ...documents.map((doc) => new Option(doc.title ? `${doc.title} · ${doc.filename}` : doc.filename, doc.document_id)),
+    );
+    select.value = documents.some((doc) => doc.document_id === current) ? current : "";
+  }
+  const doc = labDocument();
+  const size = $("#lab-chunk-size");
+  if (state.labDocumentId !== select.value) {
+    state.labDocumentId = select.value;
+    size.value = doc?.indexed_chunk_size ?? doc?.index_chunk_size ?? size.defaultValue;
+    clearLabResults();
+  }
+  const indexing = doc && (doc.index_status === "indexing" || state.pendingIndexes.has(doc.document_id));
+  const target = doc ? labDataset(doc) : "";
+  const indexed = doc?.indexed_chunk_size;
+  size.disabled = !doc || Boolean(indexing) || state.labRunning;
+  const build = $("#lab-build-index");
+  build.disabled = !target || state.pendingIndexes.size > 0 || Boolean(indexing) || state.labRunning;
+  build.textContent = indexing ? "建立中…" : indexed ? "应用分块并重建" : "建立索引";
+  $("#lab-index-state").textContent = !doc ? "选择文件后可设置分块大小。" :
+    !target ? "请配置可用的检索数据集。" :
+      indexing ? `${target} · 正在建立索引` :
+        indexed ? `${target} · 上限 ${indexed} 字符${doc.chunk_count === null || doc.chunk_count === undefined ? "" : ` · ${doc.chunk_count} 个片段`}` :
+          `${target} · 待索引`;
+  const last = $("#last-query-button");
+  last.hidden = !doc?.last_query_at;
+  for (const control of [last, select, $("#dataset-select"), $("#intent-select"), $("#intent-button"), $("#query-button")])
+    control.disabled = state.labRunning;
+}
+
+$("#dataset-select").addEventListener("change", () => {
+  clearLabResults();
+  renderLabScope();
+});
+$("#query-document-select").addEventListener("change", renderLabScope);
+$("#lab-build-index").addEventListener("click", async () => {
+  const doc = labDocument();
+  const size = $("#lab-chunk-size");
+  if (!doc || !size.reportValidity()) return;
+  $("#intent-note").hidden = true;
   try {
-    if (!retrieve) {
-      renderIntent(await api("/intent", { method: "POST", body: JSON.stringify({ query, intent }) }));
-      return;
-    }
-    const result = await api("/context", {
-      method: "POST",
-      body: JSON.stringify({
-        query,
-        intent,
-        dataset_ids: dataset ? [dataset] : [],
-        top_k: topK,
-      }),
-    });
-    renderContext(result);
+    await indexDocument(doc, labDataset(doc), size.valueAsNumber);
+    stageNote("#intent-note", "分块索引已就绪。");
+  } catch (error) {
+    stageNote("#intent-note", error.message, true);
+    refresh();
+  }
+});
+
+async function runLab(action, run) {
+  if (state.labRunning) return;
+  state.labRunning = true;
+  renderLabScope();
+  clearLabResults();
+  const label = action.button.textContent;
+  action.button.textContent = action.runningText;
+  try {
+    await run();
   } catch (error) {
     if (error.intentTrace) renderIntent(error.intentTrace);
-    errorNote.className = "notice error";
-    errorNote.textContent = error.message;
-    errorNote.hidden = false;
-    if (errorNote === queryNote) $("#query-results").hidden = false;
+    stageNote("#intent-note", error.message, true);
   } finally {
-    for (const control of controls)
-      control.disabled = false;
-    intentButton.textContent = "识别意图";
-    queryButton.textContent = "检索";
+    action.button.textContent = label;
+    state.labRunning = false;
+    renderLabScope();
   }
 }
 
+async function analyzeQuery(retrieve) {
+  const query = $("#query-input").value.trim();
+  if (!query) {
+    stageNote("#intent-note", "请输入检索问题。", true);
+    $("#query-input").focus();
+    return;
+  }
+  const intent = $("#intent-select").value;
+  const doc = labDocument();
+  const scoped = doc && intent !== "small_talk";
+  if (retrieve && scoped && !doc.indexed_chunk_size) {
+    stageNote("#intent-note", "请先为所选文件建立索引。", true);
+    return;
+  }
+  if (retrieve && scoped && doc.indexed_chunk_size !== $("#lab-chunk-size").valueAsNumber) {
+    stageNote("#intent-note", "请先应用分块参数并重建索引。", true);
+    return;
+  }
+  const body = { query, intent };
+  if (retrieve) {
+    body.top_k = $("#top-k").valueAsNumber;
+    body.similarity_threshold = $("#similarity-threshold").valueAsNumber;
+    body.max_context_chars = $("#max-context-chars").valueAsNumber;
+  }
+  const dataset = $("#dataset-select").value;
+  await runLab({
+    button: $(retrieve ? "#query-button" : "#intent-button"),
+    runningText: retrieve ? "正在检索…" : "正在识别…",
+  }, async () => {
+    const post = (path, data) => api(path, { method: "POST", body: JSON.stringify(data) });
+    if (!retrieve) {
+      renderIntent(await post("/intent", body));
+    } else if (scoped) {
+      const completed = await post(`/documents/${doc.document_id}/query`, body);
+      doc.last_query_at = completed.finished_at;
+      renderContext(completed.result);
+      refresh(true);
+    } else {
+      renderContext(await post("/context", { ...body, dataset_ids: dataset ? [dataset] : [] }));
+    }
+  });
+}
+
 $("#intent-button").addEventListener("click", () => analyzeQuery(false));
-$("#query-button").addEventListener("click", () => analyzeQuery(true));
+$("#query-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  analyzeQuery(true);
+});
+$("#last-query-button").addEventListener("click", () => {
+  const doc = labDocument();
+  if (!doc) return;
+  runLab({ button: $("#last-query-button"), runningText: "正在读取…" }, async () => {
+    const completed = await api(`/documents/${doc.document_id}/query`);
+    renderContext(completed.result, completed.finished_at);
+  });
+});
 async function copyPrompt(prompt, preview) {
   try {
     await navigator.clipboard.writeText(prompt);
@@ -1376,10 +1555,12 @@ async function loadStatus() {
     for (const id of status.dataset_ids) select.add(new Option(id, id));
     select.value = status.dataset_ids.includes(lastDataset) ? lastDataset : "";
     renderDetail();
+    renderLabScope();
   } catch (error) {
     if (key !== apiKey) return;
     state.status = null;
     renderDetail();
+    renderLabScope();
     const needsKey = error.status === 401;
     $("#workspace-message").textContent = needsKey
       ? "填写访问密钥后可上传文档和运行检索。"
@@ -1406,16 +1587,13 @@ $("#save-key").addEventListener("click", async () => {
     if (taskDialog.open) taskDialog.close();
     state.activeDocument = null;
     state.renderedDocument = null;
+    state.parserOutput = null;
+    state.chunkOutput = null;
     state.status = null;
     state.selectedId = null;
-    state.context = null;
-    state.queryDrafts.clear();
-    state.queryErrors.clear();
-    $("#document-query-result").hidden = true;
-    $("#query-results").hidden = true;
-    $("#copy-context").disabled = true;
+    clearLabResults();
     for (const id of ["#evidence-list", "#context-preview", "#context-json",
-      "#markdown-preview", "#manifest-preview", "#asset-gallery"])
+      "#parser-preview", "#published-preview", "#index-chunk-list", "#asset-gallery"])
       $(id).replaceChildren();
     $("#empty-catalog").textContent = "正在读取任务…";
     renderDocuments();

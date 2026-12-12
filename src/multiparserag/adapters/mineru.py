@@ -46,7 +46,11 @@ def unpack_result(archive: Path, output: Path) -> Path:
                         shutil.copyfileobj(source, dest)
     except (zipfile.BadZipFile, RuntimeError) as exc:
         raise ServiceError("MinerU 未返回有效的结果 ZIP。") from exc
-    markdown = list(output.rglob("*.md"))
+    return result_markdown(output)
+
+
+def result_markdown(output: Path) -> Path:
+    markdown = [path for path in output.rglob("*.md") if path.is_file() and not path.is_symlink()]
     if len(markdown) != 1:
         raise ServiceError("单文档结果包必须包含一份 Markdown。")
     return markdown[0]

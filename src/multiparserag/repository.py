@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import RLock
 
-from .models import Document, DocumentTask, now
+from .models import CHUNK_LENGTH, Document, DocumentTask, now
 
 
 class Repository:
@@ -66,12 +66,20 @@ class Repository:
                           coalesce(json_extract(body, '$.index_status'), 'not_indexed')
                               AS index_status,
                           json_extract(body, '$.parser.name') IS NOT NULL AS parsed,
-                          json_extract(body, '$.delete_error') AS delete_error
-                   FROM documents ORDER BY rowid DESC"""
+                          json_extract(body, '$.delete_error') AS delete_error,
+                          json_extract(body, '$.dataset_id') AS dataset_id,
+                          coalesce(json_extract(body, '$.index_chunk_size'), ?) AS index_chunk_size,
+                          json_extract(body, '$.index_details.chunk_size') AS indexed_chunk_size,
+                          json_extract(body, '$.index_details.chunk_count') AS chunk_count,
+                          json_extract(body, '$.last_query.finished_at') AS last_query_at
+                   FROM documents ORDER BY rowid DESC""",
+                (CHUNK_LENGTH,),
             ).fetchall()
         tasks = []
         for row in rows:
             data = dict(row)
+            if data["index_status"] == "indexed" and data["indexed_chunk_size"] is None:
+                data["indexed_chunk_size"] = CHUNK_LENGTH
             for name in ("title", "department", "document_type"):
                 # Historical metadata accepted arbitrary values under these keys.
                 value = data[name]
@@ -113,6 +121,6 @@ class Repository:
             elif doc.index_provider == "milvus" and doc.index_status == "indexing":
                 self.update(
                     doc.document_id,
-                    index_status="failed",
-                    index_error="索引提交中断，请重新提交 Milvus 索引。",
+                    index_status="indexed" if doc.index_details else "failed",
+                    index_error="索引建立中断，可以重新提交。",
                 )

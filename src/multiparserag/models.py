@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -24,8 +24,14 @@ class Asset(StrictModel):
     page_number: int | None = None
 
 
+CHUNK_LENGTH = 1200
+MAX_CHUNK_LENGTH = 4000
+ChunkSize = Annotated[int, Field(ge=200, le=MAX_CHUNK_LENGTH, description="每个片段的最大字符数。")]
+
+
 class IndexRequest(StrictModel):
     dataset_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    chunk_size: ChunkSize | None = None
 
 
 UserIntent = Literal["lookup", "summarize", "compare", "how_to", "small_talk"]
@@ -69,12 +75,15 @@ class IntentTrace(IntentResponse):
     fallback_reason: str | None = None
 
 
-class ContextRequest(IntentRequest):
-    dataset_ids: list[str] = Field(default_factory=list, max_length=20)
-    document_ids: list[str] = Field(default_factory=list, max_length=100)
+class RetrievalRequest(IntentRequest):
     top_k: int = Field(5, ge=1, le=20)
     similarity_threshold: float = Field(0.2, ge=0, le=1)
     max_context_chars: int = Field(12000, ge=500, le=40000)
+
+
+class ContextRequest(RetrievalRequest):
+    dataset_ids: list[str] = Field(default_factory=list, max_length=20)
+    document_ids: list[str] = Field(default_factory=list, max_length=100)
 
 
 class Evidence(StrictModel):
@@ -86,6 +95,7 @@ class Evidence(StrictModel):
     title: str
     content: str
     score: float
+    chunk_size: ChunkSize | None = None
     positions: list[Any] = Field(default_factory=list)
     asset_ids: list[str] = Field(default_factory=list)
 
@@ -124,6 +134,20 @@ class IndexDetails(StrictModel):
     chunk_count: int
     embedding_model: str
     embedding_dimension: int
+    chunk_size: ChunkSize = CHUNK_LENGTH
+
+
+class IndexedChunk(StrictModel):
+    chunk_id: str
+    number: int
+    content: str
+
+
+class IndexOutput(StrictModel):
+    chunk_size: ChunkSize
+    chunk_count: int
+    offset: int
+    chunks: list[IndexedChunk]
 
 
 class StorageLocation(StrictModel):
@@ -159,6 +183,11 @@ class DocumentTask(StrictModel):
     index_status: IndexStatus
     parsed: bool
     delete_error: str | None = None
+    dataset_id: str | None = None
+    index_chunk_size: ChunkSize = CHUNK_LENGTH
+    indexed_chunk_size: ChunkSize | None = None
+    chunk_count: int | None = None
+    last_query_at: str | None = None
 
 
 class Document(StrictModel):
@@ -166,6 +195,7 @@ class Document(StrictModel):
     document_id: str
     filename: str
     source_sha256: str
+    source_size_bytes: int | None = None
     source_media_type: str = "application/pdf"
     metadata: dict[str, Any] = Field(default_factory=dict)
     created_at: str = Field(default_factory=now)
@@ -186,6 +216,7 @@ class Document(StrictModel):
     ragflow_document_id: str | None = None
     index_error: str | None = None
     index_details: IndexDetails | None = None
+    index_chunk_size: ChunkSize = CHUNK_LENGTH
     vector_locations: list[VectorLocation] = Field(default_factory=list)
     delete_error: str | None = None
     last_query: CompletedQuery | None = None

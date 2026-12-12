@@ -62,6 +62,13 @@ def test_pdf_to_markdown_and_public_image(settings, mineru_zip):
         assert image.status_code == 200
         assert image.headers["content-type"] == "image/png"
         assert client.get(doc["markdown_url"]).text == doc["markdown"]
+        path = f"/api/v1/documents/{doc['document_id']}"
+        assert client.get(path + "/source").content == b"%PDF-test"
+        assert doc["source_size_bytes"] == len(b"%PDF-test")
+        raw = client.get(path + "/parser-markdown")
+        assert raw.headers["content-type"].startswith("text/plain")
+        assert "images/chart.png" in raw.text and image_url not in raw.text
+        assert client.get(path + "/parser-archive").content == mineru_zip
         assert (
             client.get("/data/documents/" + doc["document_id"] + "/source.pdf").status_code == 404
         )

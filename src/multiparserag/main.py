@@ -13,12 +13,23 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import uvicorn
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 
 from . import __version__
+from .adapters.mineru import result_markdown
 from .config import Settings
 from .examples import embed_sample, parse_sample, publish_sample
 from .models import (
@@ -30,12 +41,14 @@ from .models import (
     DocumentClassification,
     DocumentTask,
     EmbeddingExample,
+    IndexOutput,
     IndexRequest,
     IntentRequest,
     IntentTrace,
     MilvusExample,
     MinerUExample,
     PublishedLink,
+    RetrievalRequest,
     ServiceError,
     StrictModel,
 )
@@ -287,6 +300,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 document_id=document_id,
                 filename=name,
                 source_sha256=digest.hexdigest(),
+                source_size_bytes=size,
                 metadata=attributes,
             )
             repository.save(document)
@@ -334,6 +348,50 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             pipeline.delete(str(document_id))
         return Response(status_code=204)
 
+    @app.get(
+        "/api/v1/documents/{document_id}/source",
+        response_class=FileResponse,
+        responses={200: {"content": {"application/pdf": {}}}},
+        dependencies=auth,
+    )
+    def download_source(document_id: UUID):
+        doc = get_document(document_id)
+        path = runtime.pipeline.directory(doc.document_id) / "source.pdf"
+        if doc.status == "deleting" or not path.is_file():
+            raise HTTPException(404, "源文件不可用。")
+        return FileResponse(path, media_type="application/pdf", filename=doc.filename)
+
+    @app.get(
+        "/api/v1/documents/{document_id}/parser-markdown",
+        response_class=FileResponse,
+        responses={200: {"content": {"text/plain": {}}}},
+        dependencies=auth,
+    )
+    def parser_markdown(document_id: UUID):
+        doc = get_document(document_id)
+        if doc.status == "deleting" or not doc.parser:
+            raise HTTPException(409, "MinerU 解析结果尚不可用。")
+        try:
+            path = result_markdown(runtime.pipeline.directory(doc.document_id) / "raw")
+        except ServiceError as exc:
+            raise HTTPException(404, "未找到保存的 MinerU Markdown。") from exc
+        return FileResponse(path, media_type="text/plain")
+
+    @app.get(
+        "/api/v1/documents/{document_id}/parser-archive",
+        response_class=FileResponse,
+        responses={200: {"content": {"application/zip": {}}}},
+        dependencies=auth,
+    )
+    def download_parser_archive(document_id: UUID):
+        doc = get_document(document_id)
+        path = runtime.pipeline.directory(doc.document_id) / "mineru.zip"
+        if doc.status == "deleting" or not doc.parser or not path.is_file():
+            raise HTTPException(404, "MinerU 结果包不可用。")
+        return FileResponse(
+            path, media_type="application/zip", filename=f"{Path(doc.filename).stem}-mineru.zip"
+        )
+
     @app.get("/api/v1/documents/{document_id}/markdown", dependencies=auth)
     def download_markdown(document_id: UUID):
         doc = get_document(document_id)
@@ -372,7 +430,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def index(document_id: UUID, body: IndexRequest):
         get_document(document_id)
         with runtime.operation() as pipeline:
-            return pipeline.index(str(document_id), body.dataset_id)
+            return pipeline.index(str(document_id), body.dataset_id, body.chunk_size)
+
+    @app.get(
+        "/api/v1/documents/{document_id}/index/chunks",
+        response_model=IndexOutput,
+        dependencies=auth,
+    )
+    def index_chunks(
+        document_id: UUID,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=20)] = 8,
+    ):
+        return runtime.pipeline.index_output(get_document(document_id), offset, limit)
 
     @app.post(
         "/api/v1/documents/{document_id}/index/refresh", response_model=Document, dependencies=auth
@@ -409,10 +479,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post(
         "/api/v1/documents/{document_id}/query", response_model=CompletedQuery, dependencies=auth
     )
-    def query_document(document_id: UUID, body: IntentRequest):
+    def query_document(document_id: UUID, body: RetrievalRequest):
         get_document(document_id)
         with runtime.operation() as pipeline:
             return pipeline.query_document(str(document_id), body)
+
+    @app.get(
+        "/api/v1/documents/{document_id}/query", response_model=CompletedQuery, dependencies=auth
+    )
+    def read_last_query(document_id: UUID):
+        doc = get_document(document_id)
+        if doc.status == "deleting" or not doc.last_query:
+            raise HTTPException(404, "此文件暂无检索记录。")
+        return doc.last_query
 
     @app.post("/api/v1/context", response_model=ContextResponse, dependencies=auth)
     def context(body: ContextRequest):

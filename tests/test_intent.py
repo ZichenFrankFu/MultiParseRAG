@@ -183,7 +183,12 @@ def test_document_query_injects_only_paper_evidence_and_is_saved(settings, monke
 
     def retrieve(request, datasets, documents):
         assert request.query == "PyTorch 与 TensorFlow 的 ResNet-50 吞吐量。"
-        assert documents == [document_id]
+        assert [doc.document_id for doc in documents] == [document_id]
+        assert (request.top_k, request.similarity_threshold, request.max_context_chars) == (
+            2,
+            0.35,
+            750,
+        )
         return [
             {
                 "id": "test-table",
@@ -195,12 +200,23 @@ def test_document_query_injects_only_paper_evidence_and_is_saved(settings, monke
         ]
 
     monkeypatch.setattr(app.state.pipeline.vectors, "retrieve", retrieve)
+    path = f"/api/v1/documents/{document_id}/query"
     with TestClient(app) as client:
-        response = client.post(f"/api/v1/documents/{document_id}/query", json={"query": query})
+        assert client.get(path).status_code == 404
+        response = client.post(
+            path,
+            json={
+                "query": query,
+                "top_k": 2,
+                "similarity_threshold": 0.35,
+                "max_context_chars": 750,
+            },
+        )
     assert response.status_code == 200, response.text
     result = response.json()["result"]
     assert result["intent_trace"]["removed_prefix"] == "请帮我"
     assert result["applied_filters"]["document_ids"] == [document_id]
+    assert result["applied_filters"]["top_k"] == 2
     assert result["context_text"] in result["augmented_prompt"]
     assert query in result["augmented_prompt"]
     assert "[E1]" in result["augmented_prompt"]
@@ -208,6 +224,7 @@ def test_document_query_injects_only_paper_evidence_and_is_saved(settings, monke
     app = create_app(settings)
     with TestClient(app) as client:
         doc = client.get(f"/api/v1/documents/{document_id}").json()
+        assert client.get(path).json() == response.json()
     assert doc["last_query"] == response.json()
 
 
