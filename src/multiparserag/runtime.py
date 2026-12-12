@@ -69,6 +69,8 @@ class Runtime:
                 runtime_dir=str(runtime_root(self.base)),
                 options=ServiceOptions.public(available, managed),
                 effective=ServiceOptions.public(self.pipeline.settings, managed),
+                milvus_collection_automatic={"milvus", "embeddings"}.issubset(managed)
+                and not self.options.milvus_collection,
                 services={
                     name: self.pipeline.services.states.get(name, ServiceState())
                     for name in SERVICE_NAMES

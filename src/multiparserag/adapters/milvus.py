@@ -253,6 +253,24 @@ class Milvus:
             raise ServiceError("Milvus 索引状态读取失败，请检查服务与连接配置。", 503) from exc
         return bool(counts) and counts[0].get("count(*)") == expected
 
+    def delete(self, doc: Document, collection: str):
+        try:
+            if not self.client.has_collection(collection, timeout=RPC_TIMEOUT):
+                return
+            if (
+                self.client.get_load_state(collection, timeout=RPC_TIMEOUT)["state"]
+                != LoadState.Loaded
+            ):
+                self.client.load_collection(collection, timeout=RPC_TIMEOUT)
+            self.client.delete(
+                collection_name=collection,
+                filter="dataset_id == {dataset} and document_id == {document}",
+                filter_params={"dataset": doc.dataset_id, "document": doc.document_id},
+                timeout=RPC_TIMEOUT,
+            )
+        except (MilvusException, RpcError) as exc:
+            raise ServiceError("Milvus 向量删除失败，请检查服务连接与集合权限。", 503) from exc
+
     def retrieve(
         self, request: ContextRequest, datasets: list[str], document_ids: list[str]
     ) -> list[dict]:

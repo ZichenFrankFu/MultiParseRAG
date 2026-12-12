@@ -1,5 +1,6 @@
 import logging
 import math
+import shutil
 from pathlib import Path
 from threading import Lock
 
@@ -8,7 +9,7 @@ from .adapters.mineru import MinerU
 from .adapters.storage import AssetStorage
 from .assets import publish_images
 from .config import Settings
-from .intent import analyze_intent
+from .intent import IntentAnalyzer
 from .models import (
     CompletedQuery,
     ContextRequest,
@@ -17,6 +18,7 @@ from .models import (
     IndexDetails,
     IntentRequest,
     ServiceError,
+    VectorLocation,
 )
 from .repository import Repository
 from .service_config import mineru_target_version
@@ -37,6 +39,7 @@ class Pipeline:
         self.parser = MinerU(settings)
         self.storage = AssetStorage(settings)
         self.vectors = Milvus(settings)
+        self.intent = IntentAnalyzer(settings)
         self.services = services or ServiceSupervisor(settings, settings, [])
         self.index_lock = Lock()
 
@@ -44,15 +47,23 @@ class Pipeline:
         return self.settings.data_dir / "documents" / document_id
 
     def convert(self, document_id: str):
+        with self.repository.lock:
+            pending = self.repository.get(document_id)
+            if pending is None or pending.status != "queued":
+                return
+            self.repository.update(document_id, status="parsing", error=None)
         try:
             logger.info("parse_started document_id=%s", document_id)
-            pending = self.repository.update(document_id, status="parsing", error=None)
             work = self.directory(document_id)
             if not (work / "mineru.zip").is_file():
                 self.services.ensure("mineru")
             markdown_path = self.parser.parse(work / "source.pdf", work, document_id)
             mode_details = (
-                {"backend": "pipeline"}
+                {
+                    "backend": "pipeline",
+                    "method": self.settings.mineru_parse_method,
+                    "language": self.settings.mineru_language,
+                }
                 if self.settings.mineru_protocol == "3.1"
                 else {"tier": self.settings.mineru_tier}
             )
@@ -69,6 +80,12 @@ class Pipeline:
                 },
             )
             self.services.ensure("minio")
+            location = self.storage.location
+            if location is not None and location not in pending.storage_locations:
+                self.storage.check_ready()
+                self.repository.update(
+                    document_id, storage_locations=[*pending.storage_locations, location]
+                )
             markdown, assets = publish_images(
                 markdown_path,
                 work / "raw",
@@ -78,16 +95,17 @@ class Pipeline:
             output = work / "document.md"
             output.write_text(markdown, encoding="utf-8")
             markdown_object = self.storage.publish_markdown(document_id, output)
-            doc = self.repository.update(
-                document_id,
-                status="ready",
-                markdown=markdown,
-                assets=assets,
-                markdown_url=f"/api/v1/documents/{document_id}/markdown",
-                markdown_object=markdown_object,
-                storage_backend=self.settings.storage_backend,
-            )
-            (work / "manifest.json").write_text(doc.model_dump_json(indent=2), encoding="utf-8")
+            with self.repository.lock:
+                doc = self.repository.update(
+                    document_id,
+                    status="ready",
+                    markdown=markdown,
+                    assets=assets,
+                    markdown_url=f"/api/v1/documents/{document_id}/markdown",
+                    markdown_object=markdown_object,
+                    storage_backend=self.settings.storage_backend,
+                )
+                (work / "manifest.json").write_text(doc.model_dump_json(indent=2), encoding="utf-8")
             logger.info("parse_completed document_id=%s assets=%s", document_id, len(assets))
         except Exception as exc:
             message = (
@@ -99,7 +117,10 @@ class Pipeline:
             logger.error(
                 "parse_failed document_id=%s error_type=%s", document_id, type(exc).__name__
             )
-            self.repository.update(document_id, status="failed", error=message)
+            with self.repository.lock:
+                doc = self.repository.get(document_id)
+                if doc and doc.status != "deleting":
+                    self.repository.update(document_id, status="failed", error=message)
 
     def index(self, document_id: str, dataset_id: str):
         self.vectors.datasets([dataset_id])
@@ -126,6 +147,17 @@ class Pipeline:
             try:
                 self.services.ensure("milvus")
                 self.services.ensure("embeddings")
+                location = VectorLocation(
+                    uri=self.settings.milvus_uri, collection=self.settings.milvus_collection
+                )
+                locations = list(doc.vector_locations)
+                if not locations and doc.index_details:
+                    locations.append(
+                        location.model_copy(update={"collection": doc.index_details.collection})
+                    )
+                if location not in locations:
+                    locations.append(location)
+                self.repository.update(document_id, vector_locations=locations)
                 self.vectors.index(doc, dataset_id)
             except Exception as exc:
                 message = exc.message if isinstance(exc, ServiceError) else "索引失败，请检查日志。"
@@ -150,7 +182,12 @@ class Pipeline:
             raise ServiceError("已有索引提交正在执行，请稍后重试。", 409)
         try:
             doc = self.repository.get(document_id)
-            if not doc or doc.index_provider != "milvus" or not doc.dataset_id:
+            if (
+                not doc
+                or doc.status != "ready"
+                or doc.index_provider != "milvus"
+                or not doc.dataset_id
+            ):
                 raise ServiceError("文档尚未提交 Milvus 索引。", 409)
             self.vectors.datasets([doc.dataset_id])
             self.services.ensure("milvus")
@@ -162,6 +199,89 @@ class Pipeline:
             )
         finally:
             self.index_lock.release()
+
+    def delete(self, document_id: str):
+        if not self.index_lock.acquire(blocking=False):
+            raise ServiceError("索引操作正在执行，请稍后删除任务。", 409)
+        try:
+            with self.repository.lock:
+                doc = self.repository.get(document_id)
+                if doc is None:
+                    raise ServiceError("任务已删除。", 404)
+                if doc.status in {"parsing", "publishing"} or doc.index_status == "indexing":
+                    raise ServiceError("任务正在处理，请完成后再删除。", 409)
+                if doc.status != "deleting":
+                    storage = doc.storage_locations
+                    original = self.storage.legacy_location(doc) if not storage else None
+                    if original:
+                        storage = [original]
+                    vectors = doc.vector_locations
+                    if (
+                        not vectors
+                        and doc.dataset_id
+                        and (doc.index_details or doc.index_status == "indexed")
+                    ):
+                        collection = (
+                            doc.index_details.collection
+                            if doc.index_details
+                            else self.settings.milvus_collection
+                        )
+                        vectors = [
+                            VectorLocation(uri=self.settings.milvus_uri, collection=collection)
+                        ]
+                    doc = self.repository.update(
+                        document_id,
+                        status="deleting",
+                        delete_error=None,
+                        storage_locations=storage,
+                        vector_locations=vectors,
+                    )
+                else:
+                    doc = self.repository.update(document_id, delete_error=None)
+            self._remove_products(doc)
+        finally:
+            self.index_lock.release()
+
+    def _remove_products(self, doc):
+        document_id = doc.document_id
+        try:
+            for location in sorted(
+                doc.vector_locations, key=lambda item: item.uri != self.settings.milvus_uri
+            ):
+                if location.uri != self.settings.milvus_uri:
+                    raise ServiceError(f"请连接此任务的 Milvus（{location.uri}）后重试删除。", 409)
+                self.services.ensure("milvus")
+                self.vectors.delete(doc, location.collection)
+                doc.vector_locations.remove(location)
+                self.repository.update(document_id, vector_locations=doc.vector_locations)
+            for location in sorted(
+                doc.storage_locations,
+                key=lambda item: item.endpoint != self.settings.minio_endpoint,
+            ):
+                if location.endpoint == self.settings.minio_endpoint:
+                    self.services.ensure("minio")
+                self.storage.delete(document_id, location)
+                doc.storage_locations.remove(location)
+                self.repository.update(document_id, storage_locations=doc.storage_locations)
+            for directory in (
+                self.settings.data_dir / "public" / document_id,
+                self.directory(document_id),
+            ):
+                try:
+                    shutil.rmtree(directory)
+                except FileNotFoundError:
+                    pass
+            self.repository.delete(document_id)
+        except (OSError, ServiceError) as exc:
+            error = (
+                exc
+                if isinstance(exc, ServiceError)
+                else ServiceError("无法删除本地任务文件，请检查占用状态或权限。", 503)
+            )
+            self.repository.update(document_id, delete_error=error.message)
+            if error is exc:
+                raise
+            raise error from exc
 
     def retrieve(self, request: ContextRequest) -> tuple[list[str], list[dict]]:
         datasets = self.vectors.datasets(request.dataset_ids)
@@ -185,14 +305,18 @@ class Pipeline:
         return datasets, self.vectors.retrieve(request, datasets, documents)
 
     def context(self, request: ContextRequest) -> ContextResponse:
-        trace = analyze_intent(request)
+        trace = self.intent.analyze(request)
         intent, retrieval_query = trace.intent, trace.retrieval_query
-        if retrieval_query is None:
-            datasets = self.vectors.datasets(request.dataset_ids) if request.dataset_ids else []
-            chunks = []
-        else:
-            search = request.model_copy(update={"query": retrieval_query})
-            datasets, chunks = self.retrieve(search)
+        try:
+            if retrieval_query is None:
+                datasets = self.vectors.datasets(request.dataset_ids) if request.dataset_ids else []
+                chunks = []
+            else:
+                search = request.model_copy(update={"query": retrieval_query})
+                datasets, chunks = self.retrieve(search)
+        except ServiceError as exc:
+            exc.intent_trace = trace
+            raise
         lookup = {doc.document_id: doc for doc in self.repository.list()} if chunks else {}
         evidence, assets, blocks = [], {}, []
         length, truncated = 0, False
@@ -207,6 +331,7 @@ class Pipeline:
             if (
                 dataset not in datasets
                 or not local
+                or local.status != "ready"
                 or local.dataset_id != dataset
                 or local.index_provider != "milvus"
                 or local.index_status != "indexed"
@@ -293,7 +418,7 @@ class Pipeline:
 
     def query_document(self, document_id: str, request: IntentRequest) -> CompletedQuery:
         doc = self.repository.get(document_id)
-        if not doc or doc.index_status != "indexed" or not doc.dataset_id:
+        if not doc or doc.status != "ready" or doc.index_status != "indexed" or not doc.dataset_id:
             raise ServiceError("请先为该文档建立 Milvus 索引。", 409)
         result = self.context(
             ContextRequest(
@@ -303,5 +428,9 @@ class Pipeline:
             )
         )
         completed = CompletedQuery(result=result)
-        self.repository.update(document_id, last_query=completed)
+        with self.repository.lock:
+            current = self.repository.get(document_id)
+            if not current or current.status == "deleting":
+                raise ServiceError("任务已删除或正在删除。", 409)
+            self.repository.update(document_id, last_query=completed)
         return completed

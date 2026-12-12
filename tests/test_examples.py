@@ -17,7 +17,7 @@ def test_workbench_starts_without_a_builtin_paper(settings):
     settings.api_key = SecretStr("workbench-key")
     with TestClient(create_app(settings)) as client:
         page = client.get("/")
-        assert "上传 PDF" in page.text
+        assert "新建任务" in page.text and "选择或拖入 PDF" in page.text
         assert "论文用例" not in page.text
         assert "/examples/" not in client.get("/static/app.js").text
         assert client.get("/api/v1/documents", headers={"X-API-Key": "workbench-key"}).json() == {

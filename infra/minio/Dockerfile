@@ -2,13 +2,13 @@
 FROM debian:bookworm-slim AS download
 ARG TARGETARCH
 ARG MINIO_RELEASE=RELEASE.2025-09-07T16-13-09Z
-ARG MINIO_PACKAGE_VERSION=20250907161309.0.0
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /download
 RUN set -eu; \
     case "$TARGETARCH" in amd64|arm64) ;; *) echo "Supported architectures: amd64, arm64"; exit 1;; esac; \
-    package="minio_${MINIO_PACKAGE_VERSION}_${TARGETARCH}.deb"; \
+    timestamp="$(printf '%s' "${MINIO_RELEASE#RELEASE.}" | tr -d 'TZ-')"; \
+    package="minio_${timestamp}.0.0_${TARGETARCH}.deb"; \
     base="https://github.com/minio/minio/releases/download/${MINIO_RELEASE}"; \
     curl --fail --location --retry 3 "$base/$package" -o "$package"; \
     curl --fail --location --retry 3 "$base/$package.sha256sum" -o "$package.sha256sum"; \

@@ -6,6 +6,36 @@ from urllib.parse import urlparse
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+IntentProvider = Literal["rules", "openai", "deepseek"]
+ParseMethod = Literal["auto", "txt", "ocr"]
+MinerULanguage = Literal[
+    "ch",
+    "ch_server",
+    "ch_lite",
+    "en",
+    "korean",
+    "japan",
+    "chinese_cht",
+    "ta",
+    "te",
+    "ka",
+    "th",
+    "el",
+    "latin",
+    "arabic",
+    "east_slavic",
+    "cyrillic",
+    "devanagari",
+]
+
+MINERU_VERSION_PATTERN = r"^3\.1\.[0-9]+$"
+MINIO_VERSION_PATTERN = r"^RELEASE\.[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z$"
+MILVUS_VERSION_PATTERN = r"^v2\.6\.[0-9]+$"
+OLLAMA_VERSION_PATTERN = r"^[0-9]+\.[0-9]+\.[0-9]+$"
+MODEL_NAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$"
+LOCAL_EMBEDDING_MODEL = "bge-m3"
+LOCAL_EMBEDDING_DIMENSION = 1024
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="MPR_", env_file=".env", extra="ignore")
@@ -24,8 +54,12 @@ class Settings(BaseSettings):
     mineru_api_key: SecretStr = SecretStr("")
     mineru_command: str = ""
     mineru_tier: Literal["flash", "basic", "standard", "advanced"] = "standard"
+    mineru_version: str = Field("3.1.15", pattern=MINERU_VERSION_PATTERN)
+    mineru_parse_method: ParseMethod = "auto"
+    mineru_language: MinerULanguage = "ch"
     parse_timeout_seconds: int = Field(900, ge=5, le=7200)
     storage_backend: Literal["minio", "local"] = "minio"
+    minio_version: str = Field("RELEASE.2025-09-07T16-13-09Z", pattern=MINIO_VERSION_PATTERN)
     minio_endpoint: str = "localhost:19000"
     minio_access_key: SecretStr = SecretStr("local-development")
     minio_secret_key: SecretStr = SecretStr("local-development-change-this")
@@ -34,6 +68,7 @@ class Settings(BaseSettings):
     minio_markdown_bucket: str = ""
     minio_region: str = "us-east-1"
     minio_public_base_url: str = "http://localhost:19000/multiparserag-images"
+    milvus_version: str = Field("v2.6.14", pattern=MILVUS_VERSION_PATTERN)
     milvus_uri: str = "http://localhost:19530"
     milvus_token: SecretStr = SecretStr("")
     milvus_collection: str = Field(
@@ -44,6 +79,14 @@ class Settings(BaseSettings):
     embedding_api_key: SecretStr = SecretStr("")
     embedding_model: str = ""
     embedding_dimension: int = Field(768, ge=2, le=32768)
+    ollama_version: str = Field("0.40.22", pattern=OLLAMA_VERSION_PATTERN)
+    ollama_model: str = Field(LOCAL_EMBEDDING_MODEL, pattern=MODEL_NAME_PATTERN)
+    ollama_dimension: int = Field(LOCAL_EMBEDDING_DIMENSION, ge=2, le=32768)
+    intent_provider: IntentProvider = "rules"
+    openai_model: str = Field("gpt-5.4-mini", pattern=MODEL_NAME_PATTERN)
+    openai_api_key: SecretStr = SecretStr("")
+    deepseek_model: str = Field("deepseek-flash", pattern=MODEL_NAME_PATTERN)
+    deepseek_api_key: SecretStr = SecretStr("")
 
     @property
     def dataset_ids(self) -> list[str]:

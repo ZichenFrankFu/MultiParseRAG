@@ -1,5 +1,7 @@
 .git
 .venv
+.runtime
+components
 .env
 .env.*
 data

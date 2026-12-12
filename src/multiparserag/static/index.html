@@ -15,7 +15,7 @@
       </a>
       <nav aria-label="主导航">
         <button class="nav-item active" data-view="documents" aria-current="page">
-          <span aria-hidden="true">▤</span>文档工作台
+          <span aria-hidden="true">▤</span>知识库
         </button>
         <button class="nav-item" data-view="retrieval">
           <span aria-hidden="true">⌕</span>检索实验室
@@ -32,47 +32,57 @@
         <button class="button secondary" id="open-access-settings" hidden>填写访问密钥</button>
       </div>
       <section class="page-view" id="view-documents">
-        <div class="page-heading"><h1>文档工作台</h1></div>
-        <div class="workspace-grid">
-          <aside class="workspace-rail" aria-label="文档任务与上传">
-            <section class="card documents-card" aria-labelledby="document-list-title">
-              <div class="card-title">
-                <h2 id="document-list-title">文档列表</h2>
-                <button class="icon-button" id="refresh-button" aria-label="刷新文档列表">↻</button>
-              </div>
-              <div class="document-list" id="document-list">
-                <p class="empty-state" id="empty-catalog">正在读取文档…</p>
-              </div>
-              <p class="notice error" id="catalog-error" role="status" hidden></p>
-            </section>
-            <section class="card upload-card">
-              <div class="card-title"><h2>上传 PDF</h2></div>
-              <label class="dropzone" id="dropzone" for="file-input">
-                <strong>选择或拖入 PDF</strong>
-                <small id="upload-limit">25 MB 上限</small>
-                <input id="file-input" type="file" accept=".pdf,application/pdf" />
-              </label>
-              <div id="selected-file" class="selected-file" hidden></div>
-              <details class="metadata">
-                <summary>元数据（选填）</summary>
-                <label for="metadata-input">JSON 对象</label>
-                <textarea id="metadata-input" rows="3" spellcheck="false">{}</textarea>
-              </details>
-              <button class="button primary full" id="upload-button" disabled>上传并解析</button>
-              <p class="privacy-note">提取的图片可通过链接访问。</p>
-            </section>
+        <div class="page-heading">
+          <h1>知识库</h1>
+          <button class="button primary" id="new-task">＋ 新建任务</button>
+        </div>
+        <div class="card knowledge-catalog">
+          <aside class="categories" aria-labelledby="category-heading">
+            <h2 id="category-heading">部门与类型</h2>
+            <div id="category-list"></div>
           </aside>
-          <div class="workspace-detail" id="task-detail">
-            <section class="card empty-detail" id="empty-detail">
-              <h2>上传或选择文档</h2>
-              <p>在这里查看解析、发布、索引和检索记录。</p>
-            </section>
-            <section class="card detail-card" id="document-detail" hidden>
+          <section class="task-catalog" aria-labelledby="document-list-title">
+            <div class="catalog-toolbar">
+              <div class="catalog-heading">
+                <h2 id="document-list-title">全部文件</h2>
+                <span id="task-count" class="count"></span>
+              </div>
+              <div class="catalog-filters">
+                <input id="task-search" type="search" aria-label="搜索文件" placeholder="搜索文件" />
+                <select id="task-status" aria-label="处理状态">
+                  <option value="all">全部状态</option>
+                  <option value="active">处理中</option>
+                  <option value="ready">待索引</option>
+                  <option value="indexed">已索引</option>
+                  <option value="failed">失败</option>
+                </select>
+                <button class="icon-button" id="refresh-button" aria-label="刷新任务列表">↻</button>
+              </div>
+            </div>
+            <div class="task-columns" aria-hidden="true">
+              <span>文件</span><span>处理进度</span><span>状态</span><span>上传日期</span>
+            </div>
+            <div class="document-list" id="document-list"></div>
+            <p class="empty-state" id="empty-catalog">正在读取任务…</p>
+            <p class="notice error" id="catalog-error" role="status" hidden></p>
+          </section>
+        </div>
+
+        <dialog class="modal task-modal" id="task-dialog" aria-labelledby="detail-title">
+          <header class="modal-header">
+            <div><h2 id="detail-title">任务详情</h2><p id="detail-category" class="example-caption"></p></div>
+            <button class="icon-button" id="close-detail" type="button" aria-label="关闭任务详情">×</button>
+          </header>
+          <div class="modal-body workspace-detail" id="task-detail">
+            <p class="empty-state" id="empty-detail" role="status">正在读取任务…</p>
+            <section class="detail-card" id="document-detail" hidden>
               <div class="card-title">
-                <h2 id="detail-title"></h2>
+                <h3>处理进度</h3>
                 <div class="detail-actions">
+                  <button class="button secondary" id="edit-classification">修改分类</button>
                   <button class="button secondary" id="retry-button" hidden>重试任务</button>
                   <button class="button secondary" id="download-button">下载 Markdown</button>
+                  <button class="button danger" id="delete-task">删除任务</button>
                 </div>
               </div>
               <ol class="workflow-progress" id="workflow-progress" aria-label="文档处理进度">
@@ -83,6 +93,10 @@
                 <li><strong>意图与证据</strong><span></span></li>
               </ol>
               <div id="detail-message" class="notice" hidden></div>
+              <details class="metadata task-metadata" id="task-metadata" hidden>
+                <summary>元数据</summary>
+                <dl id="detail-metadata"></dl>
+              </details>
               <div class="detail-grid" id="document-outputs" hidden>
                 <div>
                   <h3 class="field-title">MinerU Markdown</h3>
@@ -110,7 +124,7 @@
                   <h3>检索与提示词</h3>
                 </div>
                 <div class="index-controls">
-                  <label for="document-dataset">知识库</label>
+                  <label for="document-dataset">检索数据集</label>
                   <select id="document-dataset"></select>
                   <button class="button secondary" id="index-button">建立索引</button>
                   <span id="index-details" class="example-caption"></span>
@@ -136,7 +150,67 @@
               </section>
             </section>
           </div>
-        </div>
+        </dialog>
+
+        <dialog class="modal" id="upload-dialog" aria-labelledby="upload-heading">
+          <header class="modal-header">
+            <h2 id="upload-heading">新建任务</h2>
+            <button class="icon-button" id="close-upload" type="button" aria-label="关闭上传">×</button>
+          </header>
+          <form class="modal-body" id="upload-form">
+            <label class="dropzone" id="dropzone" for="file-input">
+              <strong>选择或拖入 PDF</strong>
+              <small id="upload-limit">25 MB 上限</small>
+              <input id="file-input" type="file" accept=".pdf,application/pdf" />
+            </label>
+            <div id="selected-file" class="selected-file" hidden></div>
+            <fieldset class="upload-metadata">
+              <legend>分类与元数据（选填）</legend>
+              <div class="form-grid">
+                <label>部门<input name="department" list="department-names" maxlength="80" /></label>
+                <label>类型<input name="document_type" list="type-names" maxlength="80" /></label>
+                <label>标题<input name="title" maxlength="160" /></label>
+                <label>作者<input name="author" maxlength="160" /></label>
+                <label>来源<input name="source" maxlength="400" /></label>
+                <label>标签<input name="tags" maxlength="500" placeholder="用逗号分隔" /></label>
+                <label class="form-wide">备注<textarea name="description" rows="2" maxlength="1200"></textarea></label>
+              </div>
+              <div id="custom-metadata"></div>
+              <button class="button secondary" id="add-metadata" type="button">添加自定义字段</button>
+            </fieldset>
+            <p class="notice error" id="upload-error" role="alert" hidden></p>
+            <div class="modal-actions"><button class="button primary" id="upload-button" disabled>上传并解析</button></div>
+          </form>
+        </dialog>
+        <datalist id="department-names"></datalist>
+        <datalist id="type-names"></datalist>
+
+        <dialog class="modal compact-modal" id="classification-dialog" aria-labelledby="classification-heading">
+          <header class="modal-header"><h2 id="classification-heading">修改分类</h2></header>
+          <form class="modal-body" id="classification-form">
+            <div class="form-grid">
+              <label>部门<input name="department" list="department-names" maxlength="80" /></label>
+              <label>类型<input name="document_type" list="type-names" maxlength="80" /></label>
+            </div>
+            <p class="notice error" id="classification-error" role="alert" hidden></p>
+            <div class="modal-actions">
+              <button class="button secondary" id="cancel-classification" type="button">取消</button>
+              <button class="button primary" type="submit">保存分类</button>
+            </div>
+          </form>
+        </dialog>
+
+        <dialog class="modal compact-modal" id="delete-dialog" aria-labelledby="delete-heading">
+          <header class="modal-header"><h2 id="delete-heading">删除任务</h2></header>
+          <div class="modal-body">
+            <p id="delete-target"></p>
+            <p class="example-caption">此操作会删除该任务的上传文件、解析产物和 Milvus 索引。</p>
+            <div class="modal-actions">
+              <button class="button secondary" id="cancel-delete" autofocus>取消</button>
+              <button class="button danger-solid" id="confirm-delete">删除任务</button>
+            </div>
+          </div>
+        </dialog>
       </section>
 
       <section class="page-view" id="view-retrieval" hidden>
@@ -147,7 +221,7 @@
           <label class="field-title" for="query-input">问题</label>
           <textarea id="query-input" rows="3" maxlength="4000"></textarea>
           <div class="query-options">
-            <label>知识库
+            <label>检索数据集
               <select id="dataset-select"><option value="">全部</option></select>
             </label>
             <label>意图
@@ -210,6 +284,29 @@
             <button class="button secondary" id="save-key">保存</button>
           </div>
         </details>
+        <article class="card intent-settings" id="intent-settings">
+          <div class="card-title">
+            <h2>意图分析 API</h2>
+            <span class="badge" id="intent-provider-status">本地规则</span>
+          </div>
+          <p class="service-config" id="intent-data-note">使用模型自动识别时，服务商会收到输入的问题文本。</p>
+          <form id="intent-settings-form" class="service-form" hidden>
+            <label>分析方式
+              <select id="intent-provider">
+                <option value="rules">本地规则</option>
+                <option value="openai">OpenAI（ChatGPT）</option>
+                <option value="deepseek">DeepSeek</option>
+              </select>
+            </label>
+            <label id="intent-model-label" hidden>模型<input id="intent-model" maxlength="200" /></label>
+            <label id="intent-api-key-label" hidden>API 密钥<input id="intent-api-key" type="password" autocomplete="new-password" placeholder="留空保留已保存值" /></label>
+            <div class="service-actions form-wide">
+              <button type="submit" class="button primary" id="save-intent-settings">保存配置</button>
+              <button type="button" class="button secondary" id="test-intent-settings" hidden>测试已保存配置</button>
+            </div>
+          </form>
+          <p class="notice" id="intent-service-note" role="status" hidden></p>
+        </article>
         <div id="service-list" class="service-grid" aria-labelledby="connections-heading"></div>
       </section>
     </main>
@@ -219,12 +316,13 @@
         <p data-trace="input"></p>
       </li>
       <li>
-        <h3>预处理</h3>
+        <h3 data-trace="preparation-heading">预处理</h3>
         <small data-trace="prefix" hidden></small>
         <p data-trace="normalized"></p>
+        <small data-trace="fallback" hidden></small>
       </li>
       <li>
-        <h3>规则判定</h3>
+        <h3 data-trace="decision-heading">规则判定</h3>
         <strong data-trace="result"></strong>
         <ul class="intent-checks" hidden></ul>
       </li>

@@ -1,5 +1,12 @@
 # v0.0.1 验证记录
 
+## 知识库、组件迁移与意图分析 API
+
+- 将已安装的 MinerU 3.1.15 环境和模型缓存迁到 `components/`。在原环境中更新 PDFText 与 PDFium 兼容版本后，使用缓存离线完成 PyTorch 论文单页的文本模式解析。复验再次准备 MinerU 时复用了该安装。
+- Chromium 验证了手动上传到 `paper / AI`、分开填写元数据、查看阶段进度、修改分类和重启后读取查询记录。在 320–1440 px 宽度下检查了任务界面。
+- 用实际的 Milvus Standalone 2.6.14 和 Ollama 0.40.22 / `bge-m3` 召回 5 个证据片段，并验证删除任务时清理对应向量和本地文件。图片、签名 Markdown 和删除对象使用 MinIO SDK 与 S3 兼容测试服务验证。
+- 70 项自动化测试及 Ruff、OpenAPI、JavaScript 和 Compose 参数检查通过。OpenAI 和 DeepSeek 的请求、密钥隐藏及规则回退通过模拟 HTTP 响应验证。Windows Docker Desktop 的镜像导入和已配置账户的商业 API 调用待部署环境复验。
+
 ## MinerU 3.1 与项目内运行目录
 
 - 安装并调用了实际的 MinerU 3.1.15 CPU `pipeline`。Chromium 上传一页包含表格和插图的论文 PDF，验证了 Markdown、三张图片、签名链接、问题输入、实际检索证据和最终提示词。重启后读取了同一份查询记录。

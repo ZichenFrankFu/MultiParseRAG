@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import secrets
 import shutil
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +13,7 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import uvicorn
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
@@ -20,13 +21,14 @@ from pydantic import Field
 from . import __version__
 from .config import Settings
 from .examples import embed_sample, parse_sample, publish_sample
-from .intent import analyze_intent
 from .models import (
     Asset,
     CompletedQuery,
     ContextRequest,
     ContextResponse,
     Document,
+    DocumentClassification,
+    DocumentTask,
     EmbeddingExample,
     IndexRequest,
     IntentRequest,
@@ -58,6 +60,10 @@ class DocumentSummary(StrictModel):
     items: list[Document]
 
 
+class TaskSummary(StrictModel):
+    items: list[DocumentTask]
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     repository = Repository(settings.data_dir)
@@ -85,7 +91,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(ServiceError)
     async def service_error(_request, exc: ServiceError):
-        return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
+        content = {"detail": exc.message}
+        if exc.intent_trace:
+            content["intent_trace"] = exc.intent_trace.model_dump()
+        return JSONResponse(status_code=exc.status_code, content=content)
 
     def authorize(request: Request):
         expected = settings.api_key.get_secret_value()
@@ -212,6 +221,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request: Request,
         file: Annotated[UploadFile, File()],
         metadata: Annotated[str, Form()] = "{}",
+        department: Annotated[str, Form(max_length=80)] = "",
+        document_type: Annotated[str, Form(max_length=80)] = "",
+        title: Annotated[str, Form(max_length=160)] = "",
+        author: Annotated[str, Form(max_length=160)] = "",
+        source: Annotated[str, Form(max_length=400)] = "",
+        tags: Annotated[str, Form(max_length=500)] = "",
+        description: Annotated[str, Form(max_length=1200)] = "",
+        metadata_key: Annotated[list[str] | None, Form()] = None,
+        metadata_value: Annotated[list[str] | None, Form()] = None,
     ):
         try:
             attributes = json.loads(metadata)
@@ -219,6 +237,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise ValueError
         except ValueError as exc:
             raise HTTPException(422, "metadata 必须为不超过 16 KiB 的 JSON 对象。") from exc
+        fields = {
+            "department": department.strip(),
+            "type": document_type.strip(),
+            "title": title.strip(),
+            "author": author.strip(),
+            "source": source.strip(),
+            "tags": list(
+                dict.fromkeys(tag.strip() for tag in re.split(r"[,，]", tags) if tag.strip())
+            ),
+            "description": description.strip(),
+        }
+        attributes.update({name: value for name, value in fields.items() if value})
+        keys, values = metadata_key or [], metadata_value or []
+        if len(keys) != len(values) or len(keys) > 16:
+            raise HTTPException(422, "最多填写 16 个自定义字段，每项需要名称和值。")
+        for key, value in zip(keys, values, strict=True):
+            key, value = key.strip(), value.strip()
+            if not key or not value or len(key) > 64 or len(value) > 2000:
+                raise HTTPException(422, "自定义字段需要名称和值，名称最多 64 字，值最多 2000 字。")
+            if key in fields or key in attributes:
+                raise HTTPException(422, "元数据字段名重复，请使用其他名称。")
+            attributes[key] = value
+        if len(json.dumps(attributes, ensure_ascii=False).encode("utf-8")) > 16384:
+            raise HTTPException(422, "元数据合计不能超过 16 KiB。")
         name = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
         if not name.lower().endswith(".pdf") or len(name) > 255:
             raise HTTPException(415, "v0.0.1 接收 PDF 文件。")
@@ -261,9 +303,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Small-volume starter catalog. Pagination is planned before larger deployments.
         return {"items": repository.list()}
 
+    @app.get("/api/v1/tasks", response_model=TaskSummary, dependencies=auth)
+    def list_tasks():
+        return {"items": repository.list_tasks()}
+
     @app.get("/api/v1/documents/{document_id}", response_model=Document, dependencies=auth)
     def read_document(document_id: UUID):
         return get_document(document_id)
+
+    @app.patch(
+        "/api/v1/documents/{document_id}/classification", response_model=Document, dependencies=auth
+    )
+    def classify_document(document_id: UUID, body: DocumentClassification):
+        with repository.lock:
+            doc = get_document(document_id)
+            if doc.status == "deleting":
+                raise HTTPException(409, "任务正在删除。")
+            attributes = doc.metadata.copy()
+            for field, value in body.model_dump(exclude_unset=True).items():
+                key = "type" if field == "document_type" else field
+                if value.strip():
+                    attributes[key] = value.strip()
+                else:
+                    attributes.pop(key, None)
+            return repository.update(str(document_id), metadata=attributes)
+
+    @app.delete("/api/v1/documents/{document_id}", status_code=204, dependencies=auth)
+    def remove_document(document_id: UUID):
+        with runtime.operation() as pipeline:
+            pipeline.delete(str(document_id))
+        return Response(status_code=204)
 
     @app.get("/api/v1/documents/{document_id}/markdown", dependencies=auth)
     def download_markdown(document_id: UUID):
@@ -283,7 +352,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     def published_markdown(document_id: UUID):
         doc = get_document(document_id)
-        if not doc.markdown_object:
+        if doc.status != "ready" or not doc.markdown_object:
             raise HTTPException(404, "该文档尚未将 Markdown 发布到 MinIO。")
         with runtime.operation() as pipeline:
             pipeline.services.ensure("minio")
@@ -325,7 +394,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/intent", response_model=IntentTrace, dependencies=auth)
     def inspect_intent(body: IntentRequest):
-        return analyze_intent(body)
+        with runtime.operation() as pipeline:
+            return pipeline.intent.analyze(body)
+
+    @app.post("/api/v1/intent/check", response_model=IntentTrace, dependencies=auth)
+    def check_intent(request: Request):
+        if not configuration_editable(request):
+            raise HTTPException(403, "请从本机工作台测试意图分析 API。")
+        with runtime.operation() as pipeline:
+            return pipeline.intent.analyze(
+                IntentRequest(query="请概括这份文档的主要结论。"), require_model=True
+            )
 
     @app.post(
         "/api/v1/documents/{document_id}/query", response_model=CompletedQuery, dependencies=auth

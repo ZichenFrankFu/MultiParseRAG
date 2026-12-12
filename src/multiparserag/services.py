@@ -13,12 +13,12 @@ from .config import Settings
 from .models import ServiceError
 from .service_config import (
     LOCAL_OLLAMA_URL,
-    MINERU_VERSION,
     SERVICE_NAMES,
     ServiceName,
     ServiceState,
-    mineru_binary,
-    mineru_root,
+    legacy_component,
+    migrate_component,
+    mineru_python,
     runtime_root,
 )
 from .service_images import ServiceImages
@@ -28,6 +28,8 @@ DOCKER_SERVICES = {
     "milvus": ("milvus", "http://127.0.0.1:19091/healthz", (19530, 19091)),
     "embeddings": ("ollama", f"{LOCAL_OLLAMA_URL}/api/tags", (11435,)),
 }
+# MinerU 3.1 expects iterable PDFText characters and PdfImage.get_pos().
+MINERU_PDF_VERSIONS = {"pdftext": "0.6.3", "pypdfium2": "4.30.0"}
 
 
 class ServiceSupervisor:
@@ -58,38 +60,70 @@ class ServiceSupervisor:
             self.report(name, "failed", exc.message)
             raise
         except OSError as exc:
-            message = "无法写入项目的 .runtime 目录，请检查写权限和磁盘空间。"
+            message = "无法写入项目的 components 目录，请检查文件占用、写权限和磁盘空间。"
             self.report(name, "failed", message)
             raise ServiceError(message, 503) from exc
-        detail = f"MinerU {MINERU_VERSION} 已安装" if name == "mineru" else "本机服务已就绪"
+        detail = (
+            f"MinerU {self.settings.mineru_version} 已安装"
+            if name == "mineru"
+            else "本机服务已就绪"
+        )
         self.report(name, "ready", detail)
 
     def _mineru(self):
-        binary = mineru_binary(self.settings)
-        if self._mineru_matches(binary):
+        version = self.settings.mineru_version
+        root = migrate_component(self.settings, f"mineru-{version}")
+        cache = migrate_component(self.settings, "python-cache")
+        migrate_component(self.settings, f"models/mineru-{version}")
+        python = mineru_python(self.settings)
+        expected = {"mineru": version, **MINERU_PDF_VERSIONS}
+        installed = self._mineru_versions(python, list(expected))
+        if installed == list(expected.values()):
             return
-        self.report("mineru", "working", f"正在下载并安装 MinerU {MINERU_VERSION}")
-        root = mineru_root(self.settings)
         root.parent.mkdir(parents=True, exist_ok=True)
-        python = root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-        cache = self.root / "python-cache"
         uv = shutil.which("uv")
+        install = (
+            [uv, "pip", "install", "--python", str(python), "--cache-dir", str(cache)]
+            if uv
+            else [str(python), "-m", "pip", "install", "--cache-dir", str(cache)]
+        )
+        pdf = [f"{name}=={pin}" for name, pin in MINERU_PDF_VERSIONS.items()]
+        if installed[:1] == [version]:
+            self.report("mineru", "working", f"正在修复 MinerU {version} 的 PDF 解析依赖")
+            self._run(
+                [*install, *pdf],
+                300,
+                "MinerU PDF 依赖准备失败，请查看 components/logs/services.log。",
+            )
+        else:
+            self._install_mineru(version, root, python, uv, install, pdf)
+        if self._mineru_versions(python, list(expected)) != list(expected.values()):
+            raise ServiceError(f"MinerU {version} 或 PDF 解析依赖的版本校验失败。", 503)
+
+    def _install_mineru(
+        self,
+        version: str,
+        root: Path,
+        python: Path,
+        uv: str | None,
+        install: list[str],
+        pdf: list[str],
+    ):
+        self.report("mineru", "working", f"正在安装 MinerU {version}")
         if uv:
             self._run(
                 [uv, "venv", "--clear", "--python", sys.executable, str(root)],
                 120,
-                "MinerU 环境创建失败，请检查 Python 和 .runtime 目录。",
+                "MinerU 环境创建失败，请检查 Python 和 components 目录。",
             )
-            install = [uv, "pip", "install", "--python", str(python), "--cache-dir", str(cache)]
             if sys.platform != "darwin":
                 install += ["--torch-backend", "cpu"]
         else:
             self._run(
                 [sys.executable, "-m", "venv", "--clear", str(root)],
                 120,
-                "MinerU 环境创建失败，请检查 Python 和 .runtime 目录。",
+                "MinerU 环境创建失败，请检查 Python 和 components 目录。",
             )
-            install = [str(python), "-m", "pip", "install", "--cache-dir", str(cache)]
             if sys.platform != "darwin":
                 self._run(
                     [
@@ -100,33 +134,37 @@ class ServiceSupervisor:
                         "torchvision==0.24.1",
                     ],
                     900,
-                    "下载 MinerU 所需的 CPU PyTorch 失败，请查看 .runtime/logs/services.log。",
+                    "下载 MinerU 所需的 CPU PyTorch 失败，请查看 components/logs/services.log。",
                 )
         self._run(
             [
                 *install,
-                f"mineru[pipeline]=={MINERU_VERSION}",
+                f"mineru[pipeline]=={version}",
                 "torch==2.9.1",
                 "torchvision==0.24.1",
+                *pdf,
                 "httpx[socks]",
                 "requests[socks]",
             ],
             900,
-            "MinerU 安装失败，请查看 .runtime/logs/services.log。",
+            "MinerU 安装失败，请查看 components/logs/services.log。",
         )
-        if not self._mineru_matches(binary):
-            raise ServiceError(f"安装后未检测到 MinerU {MINERU_VERSION}，请重试。", 503)
 
-    def _mineru_matches(self, binary: Path) -> bool:
-        if not binary.is_file():
-            return False
-        try:
-            version = self._run(
-                [str(binary), "--version"], 30, "无法验证本机 MinerU 版本。", capture=True
-            )
-        except ServiceError:
-            return False
-        return version.split()[-1:] == [MINERU_VERSION]
+    def _mineru_versions(self, python: Path, packages: list[str]) -> list[str]:
+        if not python.is_file():
+            return []
+        # The venv's console launcher may retain its original absolute path after migration.
+        script = (
+            "import sys\n"
+            "from importlib.metadata import version, PackageNotFoundError\n"
+            "for package in sys.argv[1:]:\n"
+            "    try: print(version(package))\n"
+            "    except PackageNotFoundError: print('-')"
+        )
+        versions = self._run(
+            [str(python), "-c", script, *packages], 30, "无法验证本机 MinerU 环境。", capture=True
+        )
+        return versions.splitlines()
 
     @staticmethod
     def _docker_binary() -> str:
@@ -218,16 +256,31 @@ class ServiceSupervisor:
             MPR_RUNTIME_DIR=self.root.as_posix(),
             MPR_MINIO_ACCESS_KEY=self.base.minio_access_key.get_secret_value(),
             MPR_MINIO_SECRET_KEY=self.base.minio_secret_key.get_secret_value(),
+            MPR_MINIO_VERSION=self.settings.minio_version,
+            MPR_MILVUS_VERSION=self.settings.milvus_version,
+            MPR_OLLAMA_VERSION=self.settings.ollama_version,
         )
         command = [docker, "compose", "-f", str(compose)]
+        migrate_component(self.settings, "images")
         archives = ServiceImages(self.root, self._run).prepare(docker, command, service, env)
         if service == "ollama":
-            (self.root / "models" / "ollama").mkdir(parents=True, exist_ok=True)
+            model_dir = "models/ollama"
+            if (
+                not (self.root / model_dir).exists()
+                and legacy_component(self.settings, model_dir).is_dir()
+            ):
+                self._run(
+                    [*command, "stop", "ollama"],
+                    60,
+                    "停止旧 Ollama 容器失败，模型缓存迁移尚未开始。",
+                    env=env,
+                )
+            migrate_component(self.settings, model_dir).mkdir(parents=True, exist_ok=True)
         port_list = "、".join(map(str, ports))
         self._run(
             [*command, "up", "-d", "--no-build", "--pull", "never", service],
             900,
-            f"{service} 启动失败，请检查端口 {port_list} 和 .runtime/logs/services.log。",
+            f"{service} 启动失败，请检查端口 {port_list} 和 components/logs/services.log。",
             env=env,
         )
         return archives

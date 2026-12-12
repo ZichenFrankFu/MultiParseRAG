@@ -9,13 +9,14 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 from minio import Minio
+from minio.error import S3Error
 from PIL import Image
 from urllib3 import PoolManager
 from urllib3.util.retry import Retry
 from urllib3.util.timeout import Timeout
 
 from ..config import Settings
-from ..models import Asset, MarkdownObject, PublishedLink, ServiceError
+from ..models import Asset, Document, MarkdownObject, PublishedLink, ServiceError, StorageLocation
 
 FORMATS = {
     "PNG": ("png", "image/png"),
@@ -39,6 +40,58 @@ class AssetStorage:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.client = minio_client(settings) if settings.storage_backend == "minio" else None
+
+    @property
+    def location(self) -> StorageLocation | None:
+        if self.client is None:
+            return None
+        return StorageLocation(
+            endpoint=self.settings.minio_endpoint,
+            secure=self.settings.minio_secure,
+            image_bucket=self.settings.minio_bucket,
+            markdown_bucket=self.settings.minio_markdown_bucket,
+        )
+
+    def legacy_location(self, doc: Document) -> StorageLocation | None:
+        if doc.storage_backend != "minio" or not (doc.assets or doc.markdown_object):
+            return None
+        current = self.location
+        base = self.settings.minio_public_base_url.rstrip("/") + "/"
+        artifact = doc.markdown_object
+        if (
+            current is None
+            or any(not asset.url.startswith(base) for asset in doc.assets)
+            or (artifact and artifact.endpoint != current.endpoint)
+        ):
+            raise ServiceError("请恢复发布该任务时的 MinIO 配置后再删除。", 409)
+        return current.model_copy(
+            update={
+                "image_bucket": current.image_bucket if doc.assets else "",
+                "markdown_bucket": artifact.bucket if artifact else "",
+            }
+        )
+
+    def delete(self, document_id: str, location: StorageLocation):
+        if self.client is None or (location.endpoint, location.secure) != (
+            self.settings.minio_endpoint,
+            self.settings.minio_secure,
+        ):
+            raise ServiceError(f"请连接此任务的 MinIO（{location.endpoint}）后重试删除。", 409)
+        for bucket in dict.fromkeys([location.image_bucket, location.markdown_bucket]):
+            if not bucket:
+                continue
+            try:
+                for item in self.client.list_objects(
+                    bucket, prefix=f"{document_id}/", recursive=True
+                ):
+                    self.client.remove_object(bucket, item.object_name)
+            except S3Error as exc:
+                if exc.code != "NoSuchBucket":
+                    raise ServiceError(
+                        "MinIO 对象删除失败，请检查存储桶的列出和删除权限。", 503
+                    ) from exc
+            except Exception as exc:
+                raise ServiceError("MinIO 对象删除失败，请检查服务连接后重试。", 503) from exc
 
     def check_ready(self) -> str:
         if self.client is None:

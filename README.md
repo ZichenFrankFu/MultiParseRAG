@@ -10,11 +10,11 @@ v0.0.1 提供可运行的 Python 服务、基础 Web 工作台、解析与存储
 
 | 模块 | v0.0.1 行为 |
 | --- | --- |
-| 文档入口 | PDF 上传、大小与文件签名检查、任意业务元数据、持久化任务记录 |
+| 知识库 | 每份 PDF 对应一条任务。按部门和类型浏览，支持创建、查看、修改分类、重试和删除 |
 | MinerU | 本机 MinerU 3.1 CLI 或已有 API，保存 ZIP、Markdown、结构化 JSON 和图片 |
 | MinIO | 发布图片和表格原图，生成私有 Markdown 对象的临时访问链接 |
 | 本地模式 | 图片存入本地目录，通过应用 `/assets/` 提供 HTTP 访问 |
-| 工作台 | 持久化文档任务、服务配置与按需启动、意图步骤、证据和注入后的提示词 |
+| 工作台 | 持久化任务进度和服务配置，显示意图分析来源、证据和注入后的提示词 |
 | RAG 框架 | 识别用户意图，分块并向量化 Markdown，通过 Milvus 检索带引用的证据和图片 |
 | 运行基础 | 环境变量配置、Python 依赖锁、Docker Compose、API Key、健康接口、OpenAPI、CI |
 
@@ -22,7 +22,7 @@ PDF 的解析由 MinerU 完成。应用将生成的 Markdown 分块，用 OpenAI
 
 ## 组件与兼容性
 
-| 组件 | 固定边界 | 使用方式 |
+| 组件 | 默认版本或接口 | 使用方式 |
 | --- | --- | --- |
 | Python | 3.11–3.13，推荐 3.12 | FastAPI、Pydantic、SQLite、静态 HTML/CSS/JS |
 | MinerU | `3.1.15` | 独立 CPU 推理环境，支持 3.1 API 与已有 4.1 服务 |
@@ -45,29 +45,33 @@ PDF 的解析由 MinerU 完成。应用将生成的 Markdown 分块，用 OpenAI
 
 工作台默认托管本机服务。上传 PDF 时，应用准备 MinerU 并在发布阶段启动 MinIO。建立索引和查询时，应用准备 Milvus 与向量模型。「连接与配置」可以逐项准备并检查服务。首次准备会下载，Docker Engine 停止时会尝试启动 Docker Desktop。
 
-| 组件 | 固定版本或模型 | 项目根目录中的文件 |
+| 组件 | 默认版本或模型 | 项目根目录中的文件 |
 | --- | --- | --- |
-| MinerU | `3.1.15`，CPU `pipeline` | `.runtime/mineru-3.1.15/`、`.runtime/python-cache/`、`.runtime/models/mineru-3.1.15/` |
-| MinIO | `RELEASE.2025-09-07T16-13-09Z` | `.runtime/images/` 中的镜像归档 |
-| Milvus | Standalone `2.6.14`，附带 etcd `3.5.25` | `.runtime/images/` 中的镜像归档 |
-| 向量模型 | Ollama `0.40.22` 和 `bge-m3`（1024 维） | `.runtime/images/` 和 `.runtime/models/ollama/` |
+| MinerU | `3.1.15`，CPU `pipeline` | `components/mineru-3.1.15/`、`components/python-cache/`、`components/models/mineru-3.1.15/` |
+| MinIO | `RELEASE.2025-09-07T16-13-09Z` | `components/images/` 中的镜像归档 |
+| Milvus | Standalone `2.6.14`，附带 etcd `3.5.25` | `components/images/` 中的镜像归档 |
+| 向量模型 | Ollama `0.40.22` 和 `bge-m3`（1024 维） | `components/images/` 和 `components/models/ollama/` |
 
-应用校验 MinerU 的安装版本和容器镜像 ID。引擎缺少已有镜像时，从项目目录导入。项目归档缺失或无效时，重新下载或构建所需版本，再启动服务。MinIO 与 Milvus 的业务数据使用 Compose 数据卷。
+项目根目录中的 `components/` 保存安装环境、镜像归档和模型。首次使用某个组件时，应用将旧 `.runtime/` 中对应的缓存迁到 `components/`。切换版本时继续保留其他版本的文件。Docker Engine 已有指定版本时直接归档，Engine 缺少镜像时从项目目录导入。首次安装或指定版本的镜像和缓存都缺失时才下载。MinIO 与 Milvus 的业务数据使用 Compose 数据卷。
 
-MinIO 的 S3 端口为 `19000`，Milvus 为 `19530`，Ollama 为 `11435`。服务卡片显示检查结果，安装和启动日志位于 `.runtime/logs/services.log`。使用 MinerU 3.1 CLI 的任务将解析日志写入 `data/documents/<文档 ID>/mineru.log`。
+MinIO 的 S3 端口为 `19000`，Milvus 为 `19530`，Ollama 为 `11435`。服务卡片显示检查结果，安装和启动日志位于 `components/logs/services.log`。使用 MinerU 3.1 CLI 的任务将解析日志写入 `data/documents/<文档 ID>/mineru.log`。
 
 已有部署可在「连接与配置」选择外部服务并保存。新装或从旧配置升级时，可用 `MPR_MANAGE_LOCAL_SERVICES=false` 将初始模式设为外部服务。已保存的配置保存在 `data/service-settings.json`。
 
-- MinerU 3.1 API 默认为 `http://127.0.0.1:8000`，提供 `/file_parse`。已有 MinerU 4.1 服务可选择 4.1 协议。已有 CLI 的位置由 `MPR_MINERU_COMMAND` 指定。[MinerU 3.1.15](https://pypi.org/project/mineru/3.1.15/)
-- MinIO 使用专用公开图片桶和私有 Markdown 桶。接入已有服务时，填写图片桶的浏览器 URL（`http(s)://主机/图片桶`）。`uv run multiparserag-init-storage` 可初始化 `.env` 配置的存储桶，并设置图片桶的匿名读取策略。
-- Milvus 的知识库 ID 用逗号分隔。已有向量服务填写包含 `/v1` 的 OpenAI 兼容地址、模型名和维度。切换模型时配置新集合，再在文档详情复验索引。
+- MinerU 本机版本可选 `3.1.x`。3.1 的 PDF 处理模式支持自动识别、提取文字和强制 OCR，可设置 OCR 语言与超时。首次使用某种 OCR 语言时可能需要下载对应模型。外部 3.1 API 提供 `/file_parse`。已有 4.1 服务可配置协议与解析档位。重试发布时会复用已生成的解析结果。[MinerU 3.1.15](https://pypi.org/project/mineru/3.1.15/)
+- MinIO 可配置带官方安装包的 `RELEASE` 标签。外部服务填写图片桶的浏览器 URL（`http(s)://主机/图片桶`）。`uv run multiparserag-init-storage` 可初始化 `.env` 配置的桶，并设置图片桶的匿名读取策略。
+- Milvus 本机支持 `v2.6.x`。检索数据集 ID 用逗号分隔。Ollama 可配置镜像版本、本机模型名和向量维度。未指定集合时，本机托管的 Milvus 与 Ollama 根据模型和维度选择集合。更换向量模型后，在文档详情复验或重建索引。
 
-## 查看文档工作流
+## 知识库
 
-1. 上传自己的 PDF。查看上传状态、MinerU 版本和解析后的 Markdown。
-2. 查看 MinIO 图片和表格原图。点击「生成 Markdown 链接」获取有效期 15 分钟的文本链接。
-3. 输入问题并点击「运行检索」。任务详情显示知识库、分块数量、模型和向量维度。
-4. 查看 User Intent 的原问题、预处理、规则命中及检索词。核对 Milvus 召回的证据与注入证据后的提示词。最后一次查询随文档保存。
+1. 点「新建任务」上传一份 PDF。部门、类型、标题、作者、来源、标签、备注和自定义字段均选填。上传 PyTorch 论文时可以填部门 `paper`、类型 `AI`。
+2. 按部门和类型浏览文件，或搜索文件名和标题。任务列表显示解析、发布和索引进度。打开任务可查看 MinerU 的版本、PDF 处理方式、Markdown、图片与表格链接。MinIO Markdown 的临时链接有效期为 15 分钟。
+3. 在任务详情输入问题并点击「运行检索」。详情记录意图分析来源、检索词、Milvus 证据、注入证据后的提示词和最近一次查询。
+4. 已有任务可以在详情里修改分类和删除。删除会清理该任务的本地文件、MinIO 对象和 Milvus 索引。服务暂时不可用时，任务保留删除状态和错误，恢复连接后可继续删除。
+
+## 意图分析 API
+
+「连接与配置」中的「意图分析 API」默认为本地规则。选择 OpenAI（ChatGPT）或 DeepSeek 后填写模型与对应的 API 密钥，保存后可以发起连接测试。自动识别时，模型根据问题分类并生成检索词。模型收到问题文本，PDF、元数据和检索证据留在后续处理流程。手动指定意图使用本地逻辑。模型请求失败时，任务详情显示失败原因和本地规则结果。[OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/)、[DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion)
 
 ## Docker 应用模式
 
@@ -92,14 +96,19 @@ docker compose --profile app up --build -d
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `file` | binary | 一份 PDF；默认最大 25 MiB，可配置 |
-| `metadata` | JSON 字符串 | 任意业务属性对象，最大 16 KiB；默认 `{}` |
+| `department` / `document_type` | string | 选填的部门和类型。保存为 `metadata.department` 和 `metadata.type` |
+| `title` / `author` / `source` / `tags` / `description` | string | 各字段均选填。标签以逗号分隔 |
+| `metadata_key` / `metadata_value` | string[] | 配对的自定义字段，可重复提交，元数据合计最大 16 KiB |
+| `metadata` | JSON 字符串 | 兼容已有 API 调用，默认 `{}` |
 
 Bash 示例；Windows 使用 `curl.exe` 并调整换行：
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/documents \
   -F 'file=@sample.pdf' \
-  -F 'metadata={"project":"example","source":"uploaded"}'
+  -F 'department=paper' \
+  -F 'document_type=AI' \
+  -F 'title=PyTorch'
 ```
 
 如设置 `MPR_API_KEY`，业务 API 需要 `X-API-Key` 请求头。返回 HTTP `202` 与文档对象；之后用 `GET /api/v1/documents/{document_id}` 查询状态：
@@ -159,7 +168,7 @@ queued → parsing → publishing → ready
 }
 ```
 
-`intent` 默认为 `auto`，使用中文和英文的规则识别常见意图。调用方也可以指定 `lookup`（查找事实）、`summarize`（总结资料）、`compare`（对比资料）、`how_to`（查询步骤）或 `small_talk`（闲聊）。闲聊直接返回空证据。总结和对比可以提取主题，其他资料查询按原问题检索。接口返回证据上下文，供调用方生成回答。
+`intent` 默认为 `auto`，使用本地规则或已配置的商业模型。调用方也可以指定 `lookup`（查找事实）、`summarize`（总结资料）、`compare`（对比资料）、`how_to`（查询步骤）或 `small_talk`（闲聊）。闲聊直接返回空证据。接口返回实际检索词、意图分析记录和证据上下文，供调用方生成回答。
 
 `dataset_ids` 为空时使用服务端配置的全部允许知识库。`document_ids` 使用本服务文档 UUID。已有记录的旧 RAGFlow 文档 ID 仍可作为筛选别名，证据中返回本地 UUID。`top_k` 是最多返回的证据条数，支持知识库、文档范围和相似度阈值过滤。
 
@@ -202,10 +211,14 @@ queued → parsing → publishing → ready
 | --- | --- | --- |
 | GET | `/api/v1/status` | 非敏感配置状态 |
 | GET / PUT | `/api/v1/services` | 查看配置和准备状态，或从本机工作台保存配置 |
-| POST | `/api/v1/intent` | 接收 `query` 和可选的 `intent`，返回预处理、规则匹配、意图和检索词 |
+| POST | `/api/v1/intent` | 返回意图、分析来源和检索词 |
+| POST | `/api/v1/intent/check` | 从本机工作台测试已保存的商业模型配置 |
 | POST | `/api/v1/services/{name}/prepare` | 准备并检查对应服务 |
 | GET | `/api/v1/documents` | 文档列表 |
+| GET | `/api/v1/tasks` | 任务列表，含分类和进度摘要 |
 | GET | `/api/v1/documents/{id}` | 统一文档对象 |
+| PATCH | `/api/v1/documents/{id}/classification` | 修改文件的部门和类型 |
+| DELETE | `/api/v1/documents/{id}` | 删除任务及其产物，完成后返回 `204` |
 | GET | `/api/v1/documents/{id}/markdown` | 下载 Markdown，遵循 API 鉴权 |
 | GET | `/api/v1/documents/{id}/published-markdown` | 获取私有 MinIO Markdown 的限时链接 |
 | POST | `/api/v1/documents/{id}/retry` | 重试失败解析，沿用 MinerU 请求 ID |
@@ -290,7 +303,7 @@ uv export --frozen --no-dev --no-emit-project --format requirements-txt --output
 - 优先新增：证据充分性提示、资料有效期、版本/冲突提示、原 PDF 页码定位、基于问题的检索评估、变更后失效证据检查。
 - 后续扩展：插件化数据源、定时同步、多模态召回、企业权限、审核记录、重排序配置与更多业务系统接入。
 - v0.0.1 采用单实例 SQLite 和进程内解析队列；异常中断任务可重试，进程重启会将处理中任务标记为失败。多副本部署需引入持久队列和共享目录/数据库。
-- 当前上传入口仅接收 PDF，CRUD/任意 metadata 检索过滤按计划增加。UI 直接呈现 Markdown 原文，避免执行解析文档中的 HTML。
+- 当前上传入口接收 PDF。部门和类型用于浏览任务，检索范围仍按 Milvus 数据集和文档指定。UI 直接呈现 Markdown 原文，避免执行解析文档中的 HTML。
 - 公共图片为已授权发布的素材设计。需要按用户鉴权的图片，可在后续使用受控代理或签名 URL。
 
 ## 官方方案与资料

@@ -1,8 +1,11 @@
 name: multiparserag
 services:
   minio:
-    build: ./infra/minio
-    image: multiparserag-minio:RELEASE.2025-09-07T16-13-09Z
+    build:
+      context: ./infra/minio
+      args:
+        MINIO_RELEASE: ${MPR_MINIO_VERSION:-RELEASE.2025-09-07T16-13-09Z}
+    image: multiparserag-minio:${MPR_MINIO_VERSION:-RELEASE.2025-09-07T16-13-09Z}
     command: server /data --console-address :9001
     environment:
       MINIO_ROOT_USER: ${MPR_MINIO_ACCESS_KEY:-local-development}
@@ -42,7 +45,7 @@ services:
     restart: unless-stopped
 
   milvus:
-    image: milvusdb/milvus:v2.6.14
+    image: milvusdb/milvus:${MPR_MILVUS_VERSION:-v2.6.14}
     profiles: [retrieval]
     command: ["milvus", "run", "standalone"]
     security_opt: ["seccomp:unconfined"]
@@ -66,13 +69,13 @@ services:
     restart: unless-stopped
 
   ollama:
-    image: ollama/ollama:0.40.22
+    image: ollama/ollama:${MPR_OLLAMA_VERSION:-0.40.22}
     profiles: [embeddings]
     ports:
       - "127.0.0.1:11435:11434"
     volumes:
       - type: bind
-        source: ${MPR_RUNTIME_DIR:-./.runtime}/models/ollama
+        source: ${MPR_RUNTIME_DIR:-./components}/models/ollama
         target: /root/.ollama
     restart: unless-stopped
 

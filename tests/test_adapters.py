@@ -56,6 +56,8 @@ def test_mineru_http_polling_contract(settings, mineru_zip, monkeypatch):
 def test_mineru_31_http_posts_the_legacy_zip_protocol(settings, mineru_zip, monkeypatch):
     settings.mineru_protocol = "3.1"
     settings.mineru_base_url = "http://parser/prefix"
+    settings.mineru_parse_method = "ocr"
+    settings.mineru_language = "en"
 
     def handler(request):
         assert request.method == "POST"
@@ -63,6 +65,8 @@ def test_mineru_31_http_posts_the_legacy_zip_protocol(settings, mineru_zip, monk
         body = request.read()
         assert b'name="files"' in body
         assert b'name="response_format_zip"' in body
+        assert b'name="parse_method"\r\n\r\nocr' in body
+        assert b'name="lang_list"\r\n\r\nen' in body
         assert b"pipeline" in body
         return httpx.Response(200, content=mineru_zip)
 
@@ -76,14 +80,18 @@ def test_mineru_31_http_posts_the_legacy_zip_protocol(settings, mineru_zip, monk
 def test_mineru_31_cli_publishes_table_crops_and_uses_a_project_model_cache(settings, monkeypatch):
     settings.mineru_protocol = "3.1"
     settings.mineru_mode = "cli"
+    settings.mineru_parse_method = "txt"
+    settings.mineru_language = "en"
     source = settings.data_dir / "source.pdf"
     source.write_bytes(b"%PDF-x")
     monkeypatch.delenv("MINERU_PROCESSING_WINDOW_SIZE", raising=False)
 
     def run(command, **options):
         assert command[:3] == ["mineru", "-p", str(source)]
-        assert command[-4:] == ["-b", "pipeline", "-m", "auto"]
-        assert ".runtime" in Path(options["env"]["HF_HOME"]).parts
+        assert command[-6:] == ["-b", "pipeline", "-m", "txt", "-l", "en"]
+        assert Path(options["env"]["HF_HOME"]).parent == (
+            settings.compose_file.parent / "components" / "models" / "mineru-3.1.15"
+        )
         assert options["env"]["MINERU_PROCESSING_WINDOW_SIZE"] == "1"
         output = Path(command[command.index("-o") + 1]) / "source" / "auto"
         (output / "images").mkdir(parents=True)

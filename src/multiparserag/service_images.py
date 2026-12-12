@@ -48,29 +48,27 @@ class ServiceImages:
         archive = self.directory / f"{label}-{platform}.tar"
         metadata = archive.with_suffix(".json")
         expected = self._cached_image_id(archive, metadata, image)
+        image_id = self._installed_image_id(docker, image)
         if expected:
-            if self._installed_image_id(docker, image) == expected:
-                return archive
-            try:
+            if image_id != expected:
                 self.run(
                     [docker, "image", "load", "--input", str(archive)],
                     900,
                     f"无法导入 {name} 的本机镜像。",
                 )
-                if self._installed_image_id(docker, image) == expected:
-                    return archive
-            except ServiceError:
-                # A truncated archive is replaced only after its replacement is saved.
-                pass
+                if self._installed_image_id(docker, image) != expected:
+                    raise ServiceError(f"{name} 镜像归档与记录的版本不一致。", 503)
+            return archive
 
-        operation = "build" if spec.get("build") else "pull"
-        self.run(
-            [*compose, operation, name],
-            1200,
-            f"准备 {name} 镜像失败，请检查下载网络和 .runtime/logs/services.log。",
-            env=env,
-        )
-        image_id = self._installed_image_id(docker, image)
+        if image_id is None:
+            operation = "build" if spec.get("build") else "pull"
+            self.run(
+                [*compose, operation, name],
+                1200,
+                f"准备 {name} 镜像失败，请检查下载网络和 components/logs/services.log。",
+                env=env,
+            )
+            image_id = self._installed_image_id(docker, image)
         if image_id is None:
             raise ServiceError(f"准备后找不到 {name} 的指定版本镜像。", 503)
 

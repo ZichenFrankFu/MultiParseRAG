@@ -1,11 +1,13 @@
 """Small single-process catalog; source files and parse artifacts live on disk."""
 
+from __future__ import annotations
+
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from threading import RLock
 
-from .models import Document, now
+from .models import Document, DocumentTask, now
 
 
 class Repository:
@@ -46,6 +48,41 @@ class Repository:
             rows = db.execute("SELECT body FROM documents ORDER BY rowid DESC").fetchall()
         return [Document.model_validate_json(row[0]) for row in rows]
 
+    def list_tasks(self) -> list[DocumentTask]:
+        with self.connect() as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute(
+                """SELECT id AS document_id,
+                          json_extract(body, '$.filename') AS filename,
+                          CASE WHEN json_type(body, '$.metadata.title') = 'text'
+                               THEN json_extract(body, '$.metadata.title') END AS title,
+                          CASE WHEN json_type(body, '$.metadata.department') = 'text'
+                               THEN json_extract(body, '$.metadata.department') END AS department,
+                          CASE WHEN json_type(body, '$.metadata.type') = 'text'
+                               THEN json_extract(body, '$.metadata.type') END AS document_type,
+                          json_extract(body, '$.created_at') AS created_at,
+                          json_extract(body, '$.updated_at') AS updated_at,
+                          json_extract(body, '$.status') AS status,
+                          coalesce(json_extract(body, '$.index_status'), 'not_indexed')
+                              AS index_status,
+                          json_extract(body, '$.parser.name') IS NOT NULL AS parsed,
+                          json_extract(body, '$.delete_error') AS delete_error
+                   FROM documents ORDER BY rowid DESC"""
+            ).fetchall()
+        tasks = []
+        for row in rows:
+            data = dict(row)
+            for name in ("title", "department", "document_type"):
+                # Historical metadata accepted arbitrary values under these keys.
+                value = data[name]
+                data[name] = value.strip() if isinstance(value, str) else ""
+            tasks.append(DocumentTask.model_validate(data))
+        return tasks
+
+    def delete(self, document_id: str):
+        with self.lock, self.connect() as db:
+            db.execute("DELETE FROM documents WHERE id=?", (document_id,))
+
     def update(self, document_id: str, **changes) -> Document:
         with self.lock:
             document = self.get(document_id)
@@ -59,6 +96,10 @@ class Repository:
 
     def recover(self):
         for doc in self.list():
+            if doc.status == "deleting":
+                if not doc.delete_error:
+                    self.update(doc.document_id, delete_error="删除过程已中断，可继续删除。")
+                continue
             if doc.status in {"parsing", "publishing"}:
                 self.update(
                     doc.document_id, status="failed", error="进程中断，可重试同一解析任务。"

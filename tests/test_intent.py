@@ -1,5 +1,7 @@
+import json
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -153,6 +155,10 @@ def test_pytorch_paper_example_traces_the_query_used_for_retrieval(settings, mon
         ],
         "retrieval_action": "rewrite",
         "removed_instruction": "对比一下：",
+        "analysis_source": "rules",
+        "model_provider": None,
+        "model_name": None,
+        "fallback_reason": None,
     }
     assert context["intent"] == preview["intent"]
     assert context["retrieval_query"] == preview["retrieval_query"]
@@ -203,3 +209,102 @@ def test_document_query_injects_only_paper_evidence_and_is_saved(settings, monke
     with TestClient(app) as client:
         doc = client.get(f"/api/v1/documents/{document_id}").json()
     assert doc["last_query"] == response.json()
+
+
+@pytest.mark.parametrize(
+    ("provider", "host"), [("openai", "api.openai.com"), ("deepseek", "api.deepseek.com")]
+)
+def test_configured_model_is_used_for_context_once(settings, monkeypatch, provider, host):
+    app = create_app(settings)
+    question = "Compare the training results"
+    queried = []
+
+    def completion(request):
+        assert request.url.host == host
+        assert request.url.path.endswith("/chat/completions")
+        assert request.headers["authorization"] == "Bearer fake-intent-key"
+        body = json.loads(request.content)
+        assert body["model"] == "test-model"
+        assert body["messages"][-1] == {"role": "user", "content": question}
+        if provider == "openai":
+            assert body["store"] is False and body["response_format"]["type"] == "json_schema"
+        else:
+            assert body["thinking"] == {"type": "disabled"}
+            assert body["response_format"]["type"] == "json_object"
+        queried.append(body)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": '{"intent":"compare","retrieval_query":"training metrics"}'
+                        },
+                    }
+                ]
+            },
+        )
+
+    original = httpx.Client
+    monkeypatch.setattr(
+        "multiparserag.intent.httpx.Client",
+        lambda **_: original(transport=httpx.MockTransport(completion)),
+    )
+    with TestClient(app, base_url="http://localhost:8080", client=("127.0.0.1", 50000)) as client:
+        configuration = client.put(
+            "/api/v1/services",
+            json={
+                "intent_provider": provider,
+                f"{provider}_api_key": "fake-intent-key",
+                f"{provider}_model": "test-model",
+            },
+        )
+        assert configuration.status_code == 200
+        assert "fake-intent-key" not in configuration.text
+        manual = client.post("/api/v1/intent", json={"query": question, "intent": "lookup"}).json()
+        assert manual["analysis_source"] == "manual"
+        context = client.post("/api/v1/context", json={"query": question}).json()
+        assert context["retrieval_query"] == "training metrics"
+        assert context["intent_trace"]["analysis_source"] == "model"
+        assert context["intent_trace"]["model_provider"] == provider
+        assert len(queried) == 1
+    restarted = create_app(settings)
+    assert restarted.state.pipeline.settings.intent_provider == provider
+    assert (
+        getattr(restarted.state.pipeline.settings, f"{provider}_api_key").get_secret_value()
+        == "fake-intent-key"
+    )
+
+
+def test_model_errors_report_fallback_but_fail_explicit_connection_check(settings, monkeypatch):
+    settings.intent_provider = "openai"
+    settings = type(settings).model_validate({**settings.model_dump(), "openai_api_key": "bad-key"})
+    original = httpx.Client
+    monkeypatch.setattr(
+        "multiparserag.intent.httpx.Client",
+        lambda **_: original(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(401, text="response body with private details")
+            )
+        ),
+    )
+    with TestClient(
+        create_app(settings), base_url="http://localhost:8080", client=("127.0.0.1", 50000)
+    ) as client:
+        result = client.post("/api/v1/intent", json={"query": "请总结文档"}).json()
+        assert result["analysis_source"] == "rules"
+        assert result["intent"] == "summarize"
+        assert result["fallback_reason"] == "OpenAI 意图分析失败（HTTP 401）。"
+        check = client.post("/api/v1/intent/check")
+        assert check.status_code == 502
+        assert "private details" not in check.text
+
+
+def test_context_error_keeps_the_intent_trace(settings):
+    settings.milvus_dataset_ids = ""
+    with TestClient(create_app(settings)) as client:
+        response = client.post("/api/v1/context", json={"query": "请总结这份论文"})
+    assert response.status_code == 503
+    assert response.json()["intent_trace"]["intent"] == "summarize"
+    assert response.json()["intent_trace"]["retrieval_query"] == "这份论文"

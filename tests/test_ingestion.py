@@ -1,5 +1,7 @@
 import time
 from hashlib import sha256
+from threading import Event
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -7,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from multiparserag.adapters.mineru import unpack_result
 from multiparserag.main import create_app
-from multiparserag.models import Document, ServiceError
+from multiparserag.models import Document, ServiceError, StorageLocation, VectorLocation
 from multiparserag.repository import Repository
 
 
@@ -148,3 +150,108 @@ def test_schema_strict_and_unconfigured(settings):
             client.post("/api/v1/context", json={"query": "hello", "top_k": 0}).status_code == 422
         )
         assert client.get("/openapi.json").json()["info"]["version"] == "0.0.1"
+
+
+def test_classified_task_progress_metadata_and_removal(settings, mineru_zip):
+    app = create_app(settings)
+    parsing, release = Event(), Event()
+
+    def parse(_source, work, _request_id):
+        parsing.set()
+        assert release.wait(timeout=5)
+        archive = work / "mineru.zip"
+        archive.write_bytes(mineru_zip)
+        return unpack_result(archive, work / "raw")
+
+    app.state.pipeline.parser.parse = parse
+    with TestClient(app) as client:
+        try:
+            response = client.post(
+                "/api/v1/documents",
+                files={"file": ("paper.pdf", b"%PDF-example")},
+                data={
+                    "department": " paper ",
+                    "document_type": "AI",
+                    "title": "PyTorch",
+                    "author": "Authors",
+                    "tags": "tensor,benchmark，tensor",
+                    "metadata_key": ["doi", "subject"],
+                    "metadata_value": ["10/example", "training"],
+                },
+            )
+            assert response.status_code == 202, response.text
+            doc = response.json()
+            path = f"/api/v1/documents/{doc['document_id']}"
+            assert parsing.wait(timeout=5)
+            entry = client.get("/api/v1/tasks").json()["items"][0]
+            assert (entry["department"], entry["document_type"], entry["status"]) == (
+                "paper",
+                "AI",
+                "parsing",
+            )
+            assert "markdown" not in entry
+            assert doc["metadata"] == {
+                "department": "paper",
+                "type": "AI",
+                "title": "PyTorch",
+                "author": "Authors",
+                "tags": ["tensor", "benchmark"],
+                "doi": "10/example",
+                "subject": "training",
+            }
+            assert client.delete(path).status_code == 409
+            queued = client.post(
+                "/api/v1/documents", files={"file": ("queued.pdf", b"%PDF-test")}
+            ).json()
+            assert client.delete(f"/api/v1/documents/{queued['document_id']}").status_code == 204
+        finally:
+            release.set()
+        finished = wait_document(client, doc["document_id"])
+        assert finished["status"] == "ready"
+        update = client.patch(
+            path + "/classification", json={"department": "research", "document_type": "AI"}
+        )
+        assert update.status_code == 200
+        assert update.json()["metadata"] == {**doc["metadata"], "department": "research"}
+        [entry] = client.get("/api/v1/tasks").json()["items"]
+        assert entry["parsed"] and entry["department"] == "research"
+        assert client.delete(path).status_code == 204
+        assert client.get(path).status_code == 404
+        assert client.get(finished["assets"][0]["url"]).status_code == 404
+        assert client.get("/api/v1/tasks").json() == {"items": []}
+        assert not app.state.pipeline.directory(doc["document_id"]).exists()
+
+
+def test_deletion_resumes_after_remote_failure(settings):
+    app = create_app(settings)
+    doc = Document(
+        document_id=str(uuid4()),
+        filename="paper.pdf",
+        source_sha256="abc",
+        status="ready",
+        dataset_id="kb-1",
+        index_status="indexed",
+        index_provider="milvus",
+        storage_locations=[
+            StorageLocation(endpoint="localhost:19000", secure=False, image_bucket="assets")
+        ],
+        vector_locations=[
+            VectorLocation(uri=settings.milvus_uri, collection="original_collection")
+        ],
+    )
+    app.state.repository.save(doc)
+    vector_delete = Mock()
+    storage_delete = Mock(side_effect=[ServiceError("MinIO unavailable", 503), None])
+    app.state.pipeline.vectors.delete = vector_delete
+    app.state.pipeline.storage.delete = storage_delete
+    with TestClient(app) as client:
+        path = f"/api/v1/documents/{doc.document_id}"
+        assert client.delete(path).status_code == 503
+        pending = client.get(path).json()
+        assert pending["status"] == "deleting"
+        assert pending["vector_locations"] == []
+        assert pending["delete_error"] == "MinIO unavailable"
+        assert client.delete(path).status_code == 204
+        assert vector_delete.call_count == 1
+        assert vector_delete.call_args.args[1] == "original_collection"
+        assert storage_delete.call_count == 2

@@ -266,6 +266,24 @@
         }
       }
     },
+    "/api/v1/tasks": {
+      "get": {
+        "summary": "List Tasks",
+        "operationId": "list_tasks_api_v1_tasks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskSummary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/documents/{document_id}": {
       "get": {
         "summary": "Read Document",
@@ -282,6 +300,87 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove Document",
+        "operationId": "remove_document_api_v1_documents__document_id__delete",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{document_id}/classification": {
+      "patch": {
+        "summary": "Classify Document",
+        "operationId": "classify_document_api_v1_documents__document_id__classification_patch",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentClassification"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -601,6 +700,24 @@
         }
       }
     },
+    "/api/v1/intent/check": {
+      "post": {
+        "summary": "Check Intent",
+        "operationId": "check_intent_api_v1_intent_check_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntentTrace"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/documents/{document_id}/query": {
       "post": {
         "summary": "Query Document",
@@ -767,6 +884,76 @@
             "type": "string",
             "title": "Metadata",
             "default": "{}"
+          },
+          "department": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Department",
+            "default": ""
+          },
+          "document_type": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Document Type",
+            "default": ""
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 160,
+            "title": "Title",
+            "default": ""
+          },
+          "author": {
+            "type": "string",
+            "maxLength": 160,
+            "title": "Author",
+            "default": ""
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 400,
+            "title": "Source",
+            "default": ""
+          },
+          "tags": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Tags",
+            "default": ""
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1200,
+            "title": "Description",
+            "default": ""
+          },
+          "metadata_key": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata Key"
+          },
+          "metadata_value": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata Value"
           }
         },
         "type": "object",
@@ -1009,7 +1196,8 @@
               "parsing",
               "publishing",
               "ready",
-              "failed"
+              "failed",
+              "deleting"
             ],
             "title": "Status",
             "default": "queued"
@@ -1061,6 +1249,13 @@
               }
             ],
             "title": "Storage Backend"
+          },
+          "storage_locations": {
+            "items": {
+              "$ref": "#/components/schemas/StorageLocation"
+            },
+            "type": "array",
+            "title": "Storage Locations"
           },
           "assets": {
             "items": {
@@ -1148,6 +1343,24 @@
               }
             ]
           },
+          "vector_locations": {
+            "items": {
+              "$ref": "#/components/schemas/VectorLocation"
+            },
+            "type": "array",
+            "title": "Vector Locations"
+          },
+          "delete_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delete Error"
+          },
           "last_query": {
             "anyOf": [
               {
@@ -1168,6 +1381,25 @@
         ],
         "title": "Document"
       },
+      "DocumentClassification": {
+        "properties": {
+          "department": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Department",
+            "default": ""
+          },
+          "document_type": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Document Type",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "DocumentClassification"
+      },
       "DocumentSummary": {
         "properties": {
           "items": {
@@ -1184,6 +1416,92 @@
           "items"
         ],
         "title": "DocumentSummary"
+      },
+      "DocumentTask": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "title": "Document Id"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "department": {
+            "type": "string",
+            "title": "Department"
+          },
+          "document_type": {
+            "type": "string",
+            "title": "Document Type"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "parsing",
+              "publishing",
+              "ready",
+              "failed",
+              "deleting"
+            ],
+            "title": "Status"
+          },
+          "index_status": {
+            "type": "string",
+            "enum": [
+              "not_indexed",
+              "uploading",
+              "indexing",
+              "indexed",
+              "failed",
+              "unknown"
+            ],
+            "title": "Index Status"
+          },
+          "parsed": {
+            "type": "boolean",
+            "title": "Parsed"
+          },
+          "delete_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delete Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "document_id",
+          "filename",
+          "title",
+          "department",
+          "document_type",
+          "created_at",
+          "updated_at",
+          "status",
+          "index_status",
+          "parsed"
+        ],
+        "title": "DocumentTask"
       },
       "EmbeddingExample": {
         "properties": {
@@ -1493,6 +1811,53 @@
               }
             ],
             "title": "Removed Instruction"
+          },
+          "analysis_source": {
+            "type": "string",
+            "enum": [
+              "rules",
+              "manual",
+              "model"
+            ],
+            "title": "Analysis Source",
+            "default": "rules"
+          },
+          "model_provider": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "openai",
+                  "deepseek"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "fallback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Reason"
           }
         },
         "additionalProperties": false,
@@ -1696,6 +2061,11 @@
           "effective": {
             "$ref": "#/components/schemas/ServiceOptions"
           },
+          "milvus_collection_automatic": {
+            "type": "boolean",
+            "title": "Milvus Collection Automatic",
+            "default": false
+          },
           "services": {
             "additionalProperties": {
               "$ref": "#/components/schemas/ServiceState"
@@ -1787,6 +2157,17 @@
             ],
             "title": "Mineru Base Url"
           },
+          "mineru_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mineru Command"
+          },
           "mineru_tier": {
             "anyOf": [
               {
@@ -1817,6 +2198,77 @@
             ],
             "title": "Mineru Api Key"
           },
+          "mineru_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^3\\.1\\.[0-9]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mineru Version"
+          },
+          "mineru_parse_method": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "txt",
+                  "ocr"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mineru Parse Method"
+          },
+          "mineru_language": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ch",
+                  "ch_server",
+                  "ch_lite",
+                  "en",
+                  "korean",
+                  "japan",
+                  "chinese_cht",
+                  "ta",
+                  "te",
+                  "ka",
+                  "th",
+                  "el",
+                  "latin",
+                  "arabic",
+                  "east_slavic",
+                  "cyrillic",
+                  "devanagari"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mineru Language"
+          },
+          "parse_timeout_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 7200.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parse Timeout Seconds"
+          },
           "storage_backend": {
             "anyOf": [
               {
@@ -1831,6 +2283,18 @@
               }
             ],
             "title": "Storage Backend"
+          },
+          "minio_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^RELEASE\\.[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minio Version"
           },
           "minio_endpoint": {
             "anyOf": [
@@ -1923,6 +2387,18 @@
               }
             ],
             "title": "Minio Secret Key"
+          },
+          "milvus_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^v2\\.6\\.[0-9]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Milvus Version"
           },
           "milvus_uri": {
             "anyOf": [
@@ -2017,6 +2493,109 @@
               }
             ],
             "title": "Embedding Api Key"
+          },
+          "ollama_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ollama Version"
+          },
+          "ollama_model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ollama Model"
+          },
+          "ollama_dimension": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 32768.0,
+                "minimum": 2.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ollama Dimension"
+          },
+          "intent_provider": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "rules",
+                  "openai",
+                  "deepseek"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intent Provider"
+          },
+          "openai_model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Openai Model"
+          },
+          "openai_api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Openai Api Key"
+          },
+          "deepseek_model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deepseek Model"
+          },
+          "deepseek_api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deepseek Api Key"
           }
         },
         "additionalProperties": false,
@@ -2046,6 +2625,52 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ServiceState"
+      },
+      "StorageLocation": {
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "title": "Endpoint"
+          },
+          "secure": {
+            "type": "boolean",
+            "title": "Secure"
+          },
+          "image_bucket": {
+            "type": "string",
+            "title": "Image Bucket",
+            "default": ""
+          },
+          "markdown_bucket": {
+            "type": "string",
+            "title": "Markdown Bucket",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "endpoint",
+          "secure"
+        ],
+        "title": "StorageLocation"
+      },
+      "TaskSummary": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentTask"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "TaskSummary"
       },
       "ValidationError": {
         "properties": {
@@ -2086,6 +2711,25 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VectorLocation": {
+        "properties": {
+          "uri": {
+            "type": "string",
+            "title": "Uri"
+          },
+          "collection": {
+            "type": "string",
+            "title": "Collection"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "uri",
+          "collection"
+        ],
+        "title": "VectorLocation"
       }
     }
   }

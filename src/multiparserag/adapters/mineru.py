@@ -13,7 +13,7 @@ import httpx
 
 from ..config import Settings
 from ..models import ServiceError
-from ..service_config import MINERU_VERSION, runtime_root
+from ..service_config import migrate_component, mineru_binary, mineru_python
 
 MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
 MAX_EXPANDED_BYTES = 512 * 1024 * 1024
@@ -71,9 +71,16 @@ class MinerU:
             "mineru" if self.settings.mineru_protocol == "3.1" else "mineru-kit"
         )
 
+    def _command_args(self) -> list[str]:
+        if self.settings.mineru_protocol == "3.1" and self.command == str(
+            mineru_binary(self.settings)
+        ):
+            return [str(mineru_python(self.settings)), "-m", "mineru.cli.client"]
+        return [self.command]
+
     def check_ready(self) -> str:
         if self.settings.mineru_mode == "cli":
-            if not shutil.which(self.command):
+            if not shutil.which(self._command_args()[0]):
                 raise ServiceError("未找到 MinerU CLI，请检查命令路径。", 503)
             return "MinerU CLI 已就绪，模型将在首次解析时加载"
         base = self.settings.mineru_base_url.rstrip("/")
@@ -91,11 +98,12 @@ class MinerU:
         return f"MinerU {self.settings.mineru_protocol} API 已连接"
 
     def _cli(self, source: Path, archive: Path):
-        binary = shutil.which(self.command)
+        command = self._command_args()
+        binary = shutil.which(command[0])
         if not binary:
             raise ServiceError("找不到 MinerU 命令，请检查本机运行目录或已配置的命令路径。", 503)
         if self.settings.mineru_protocol == "3.1":
-            self._cli_31(binary, source, archive)
+            self._cli_31([binary, *command[1:]], source, archive)
             return
         temporary = archive.with_name("result.pending.zip")
         temporary.unlink(missing_ok=True)
@@ -130,8 +138,8 @@ class MinerU:
             raise ServiceError("MinerU 输出缺失或超过 128 MiB。")
         temporary.replace(archive)
 
-    def _cli_31(self, binary: str, source: Path, archive: Path):
-        models = runtime_root(self.settings) / "models" / f"mineru-{MINERU_VERSION}"
+    def _cli_31(self, command: list[str], source: Path, archive: Path):
+        models = migrate_component(self.settings, f"models/mineru-{self.settings.mineru_version}")
         no_proxy = os.environ.get("no_proxy") or os.environ.get("NO_PROXY", "")
         no_proxy = f"{no_proxy},127.0.0.1,localhost,::1".lstrip(",")
         with tempfile.TemporaryDirectory(prefix="mineru-", dir=archive.parent) as folder:
@@ -155,7 +163,7 @@ class MinerU:
                 with (archive.parent / "mineru.log").open("wb") as log:
                     subprocess.run(
                         [
-                            binary,
+                            *command,
                             "-p",
                             str(source.resolve()),
                             "-o",
@@ -163,7 +171,9 @@ class MinerU:
                             "-b",
                             "pipeline",
                             "-m",
-                            "auto",
+                            self.settings.mineru_parse_method,
+                            "-l",
+                            self.settings.mineru_language,
                         ],
                         check=True,
                         timeout=self.settings.parse_timeout_seconds,
@@ -273,7 +283,8 @@ class MinerU:
                     files={"files": ("source.pdf", handle, "application/pdf")},
                     data={
                         "backend": "pipeline",
-                        "parse_method": "auto",
+                        "parse_method": self.settings.mineru_parse_method,
+                        "lang_list": self.settings.mineru_language,
                         "return_md": "true",
                         "return_middle_json": "true",
                         "return_content_list": "true",

@@ -63,6 +63,10 @@ class IntentTrace(IntentResponse):
     rule_checks: list[IntentRuleCheck]
     retrieval_action: Literal["keep", "rewrite", "skip"]
     removed_instruction: str | None
+    analysis_source: Literal["rules", "manual", "model"] = "rules"
+    model_provider: Literal["openai", "deepseek"] | None = None
+    model_name: str | None = None
+    fallback_reason: str | None = None
 
 
 class ContextRequest(IntentRequest):
@@ -122,6 +126,41 @@ class IndexDetails(StrictModel):
     embedding_dimension: int
 
 
+class StorageLocation(StrictModel):
+    endpoint: str
+    secure: bool
+    image_bucket: str = ""
+    markdown_bucket: str = ""
+
+
+class VectorLocation(StrictModel):
+    uri: str
+    collection: str
+
+
+TaskStatus = Literal["queued", "parsing", "publishing", "ready", "failed", "deleting"]
+IndexStatus = Literal["not_indexed", "uploading", "indexing", "indexed", "failed", "unknown"]
+
+
+class DocumentClassification(StrictModel):
+    department: str = Field("", max_length=80)
+    document_type: str = Field("", max_length=80)
+
+
+class DocumentTask(StrictModel):
+    document_id: str
+    filename: str
+    title: str
+    department: str
+    document_type: str
+    created_at: str
+    updated_at: str
+    status: TaskStatus
+    index_status: IndexStatus
+    parsed: bool
+    delete_error: str | None = None
+
+
 class Document(StrictModel):
     schema_version: str = "1.0"
     document_id: str
@@ -131,23 +170,24 @@ class Document(StrictModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     created_at: str = Field(default_factory=now)
     updated_at: str = Field(default_factory=now)
-    status: Literal["queued", "parsing", "publishing", "ready", "failed"] = "queued"
+    status: TaskStatus = "queued"
     parser: dict[str, str] = Field(default_factory=dict)
     markdown: str = ""
     markdown_url: str | None = None
     markdown_object: MarkdownObject | None = None
     storage_backend: Literal["minio", "local"] | None = None
+    storage_locations: list[StorageLocation] = Field(default_factory=list)
     assets: list[Asset] = Field(default_factory=list)
     error: str | None = None
-    index_status: Literal[
-        "not_indexed", "uploading", "indexing", "indexed", "failed", "unknown"
-    ] = "not_indexed"
+    index_status: IndexStatus = "not_indexed"
     index_provider: Literal["milvus"] | None = None
     dataset_id: str | None = None
     # Persisted RAGFlow IDs remain aliases for document filters after reindexing.
     ragflow_document_id: str | None = None
     index_error: str | None = None
     index_details: IndexDetails | None = None
+    vector_locations: list[VectorLocation] = Field(default_factory=list)
+    delete_error: str | None = None
     last_query: CompletedQuery | None = None
 
 
@@ -184,4 +224,5 @@ class ServiceError(Exception):
     def __init__(self, message: str, status_code: int = 502):
         self.message = message
         self.status_code = status_code
+        self.intent_trace: IntentTrace | None = None
         super().__init__(message)
