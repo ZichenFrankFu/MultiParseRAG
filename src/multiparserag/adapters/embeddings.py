@@ -15,7 +15,7 @@ class Embeddings:
     @property
     def model(self) -> str:
         if not self.settings.embedding_model:
-            raise ServiceError("请先配置嵌入模型 MPR_EMBEDDING_MODEL。", 503)
+            raise ServiceError("请在「连接与配置」准备本机向量模型，或填写已有模型名称。", 503)
         return self.settings.embedding_model
 
     def embed(self, texts: list[str]) -> list[list[float]]:
@@ -26,12 +26,18 @@ class Embeddings:
             with httpx.Client(
                 base_url=self.settings.embedding_base_url.rstrip("/") + "/",
                 headers=headers,
-                timeout=60,
+                timeout=httpx.Timeout(180, connect=5),
                 follow_redirects=False,
             ) as client:
                 response = client.post("embeddings", json={"model": model, "input": texts})
                 response.raise_for_status()
                 payload = response.json()
+        except httpx.ConnectError as exc:
+            raise ServiceError(
+                f"无法连接到向量服务 {self.settings.embedding_base_url}。"
+                "请在「连接与配置」准备本机模型，或检查已有服务地址。",
+                503,
+            ) from exc
         except (httpx.HTTPError, ValueError) as exc:
             raise ServiceError("嵌入请求失败，请检查服务地址、模型和凭证。", 503) from exc
 
